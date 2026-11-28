@@ -1,11 +1,12 @@
 /* Rana Connect service worker — offline app shell.
    Bump VERSION whenever you change any file so phones pick up the update. */
-const VERSION = 'rc-v3';
+const VERSION = 'rc-v4';
 const SHELL = [
   './',
   './index.html',
   './css/styles.css',
   './js/icons.js',
+  './js/config.js',
   './js/data.js',
   './js/app.js',
   './js/vendor/qrcode.min.js',
@@ -43,6 +44,18 @@ self.addEventListener('fetch', (e) => {
         caches.open(VERSION).then((c) => c.put('./index.html', copy));
         return res;
       }).catch(() => caches.match('./index.html'))
+    );
+    return;
+  }
+
+  // Settings file: always try the network first so a new Google Sheet link applies immediately.
+  if (url.origin === location.origin && url.pathname.endsWith('/js/config.js')) {
+    e.respondWith(
+      fetch(req).then((res) => {
+        const copy = res.clone();
+        caches.open(VERSION).then((c) => c.put(req, copy));
+        return res;
+      }).catch(() => caches.match(req))
     );
     return;
   }

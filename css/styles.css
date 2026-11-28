@@ -516,6 +516,7 @@ th { font-size: 12.5px; color: var(--muted); text-transform: uppercase; letter-s
 .timeline li.fail { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); font-weight: 600; }
 .status-card .details { text-align: left; margin: 8px 0 4px; }
 
+.sync-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; }
 /* ---------- admin review */
 .join-requests { margin-bottom: 20px; border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .join-requests .muted.small { margin: -4px 0 12px; }

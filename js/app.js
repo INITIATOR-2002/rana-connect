@@ -246,13 +246,120 @@
      Members-only: a visitor registers → the Samaj admin reviews → access opens.
      DEMO ONLY: without a server this check runs in the browser, so it is not
      real security. Production: verify on the backend (OTP login + admin role). */
-  const ADMIN = { user: 'admin', pass: 'Rana@2026' };
+  const ADMIN = { user: 'admin', pass: 'Rana@2026' }; // used only when no Google Sheet is connected
   const ADMIN_KEY = 'rc_admin_session_v1';
-  let adminMem = false;
+  const ADMIN_TOKEN_KEY = 'rc_admin_token_v1';
+  let adminMem = false, adminTokenMem = '';
   function isAdmin() { try { return sessionStorage.getItem(ADMIN_KEY) === '1'; } catch (e) { return adminMem; } }
-  function setAdmin(on) {
-    adminMem = on;
-    try { if (on) sessionStorage.setItem(ADMIN_KEY, '1'); else sessionStorage.removeItem(ADMIN_KEY); } catch (e) { }
+  function adminToken() { try { return sessionStorage.getItem(ADMIN_TOKEN_KEY) || ''; } catch (e) { return adminTokenMem; } }
+  function setAdmin(on, token) {
+    adminMem = on; adminTokenMem = on ? (token || '') : '';
+    try {
+      if (on) { sessionStorage.setItem(ADMIN_KEY, '1'); sessionStorage.setItem(ADMIN_TOKEN_KEY, token || ''); }
+      else { sessionStorage.removeItem(ADMIN_KEY); sessionStorage.removeItem(ADMIN_TOKEN_KEY); }
+    } catch (e) { }
+  }
+
+  /* ------------------------------------------------- Google Sheet sync
+     When js/config.js has a sheetUrl, join requests and approvals go through
+     the Apps Script in google-apps-script/Code.gs, so every device shares them. */
+  const SHEET_URL = (() => {
+    let u = ((window.RC_CONFIG || {}).sheetUrl || '').trim();
+    try { u = localStorage.getItem('rc_sheet_url_override') || u; } catch (e) { } // for local testing only
+    return /^https:\/\/script\.google(usercontent)?\.com\/.+/.test(u) || /^http:\/\/localhost(:\d+)?\//.test(u) ? u : '';
+  })();
+  const SYNC = !!SHEET_URL;
+  async function api(action, payload) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
+    try {
+      // text/plain avoids a CORS preflight, which Apps Script cannot answer.
+      const res = await fetch(SHEET_URL, { method: 'POST', redirect: 'follow', signal: ctrl.signal,
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ action }, payload || {})) });
+      return await res.json();
+    } catch (e) { return { ok: false, error: 'network' }; }
+    finally { clearTimeout(timer); }
+  }
+  const netErr = () => L('Could not reach the server. Check the internet and try again.', 'સર્વર સુધી પહોંચી શકાયું નથી. ઇન્ટરનેટ તપાસીને ફરી પ્રયત્ન કરો.');
+
+  // Applicant: poll the sheet until the admin decides.
+  let pollTimer = null, lastCheck = 0;
+  function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+  function startPoll() { if (!pollTimer) { pollTimer = setInterval(checkStatus, 6000); checkStatus(); } }
+  async function checkStatus() {
+    if (!SYNC || !S.me || !S.me.token || meStatus() !== 'pending') { stopPoll(); return; }
+    const r = await api('status', { id: S.me.id, token: S.me.token });
+    lastCheck = Date.now();
+    const note = $('#sync-note');
+    if (note) note.textContent = r.ok ? L('Checked just now — this page updates by itself.', 'હમણાં જ તપાસ્યું — આ પેજ આપમેળે અપડેટ થશે.') : netErr();
+    if (!r.ok || r.status === 'pending' || !S.me) return;
+    if (r.status === 'approved') {
+      S.me.status = 'approved'; S.me.verified = true; S.me.rejectReason = '';
+      const idx = S.members.findIndex((m) => m.id === S.me.id);
+      if (idx >= 0) S.members[idx] = memberFromMe(S.me); else S.members.unshift(memberFromMe(S.me));
+      save(); stopPoll();
+      toast(L('Your request is approved — welcome to Rana Connect!', 'તમારી વિનંતી મંજૂર થઈ — રાણા કનેક્ટમાં આપનું સ્વાગત છે!'));
+      route(true); syncMembers(true);
+    } else if (r.status === 'rejected') {
+      S.me.status = 'rejected'; S.me.verified = false; S.me.rejectReason = r.rejectReason || '';
+      save(); stopPoll(); route(true);
+    }
+  }
+
+  // Approved members: pull the shared member list into the directory.
+  let membersSyncedAt = 0;
+  async function syncMembers(force) {
+    if (!SYNC || meStatus() !== 'approved' || !S.me.token) return;
+    if (!force && Date.now() - membersSyncedAt < 30000) return;
+    membersSyncedAt = Date.now();
+    const r = await api('members', { id: S.me.id, token: S.me.token });
+    if (!r.ok || !Array.isArray(r.members)) return;
+    S.members = S.members.filter((m) => !m.remote);
+    r.members.filter((m) => m.id !== S.me.id).forEach((m) => {
+      S.members.unshift({ id: 's_' + m.id, name: m.name, city: m.city, country: m.country || 'India', profession: m.profession || '—',
+        category: m.category || 'Other', company: m.company || '—', education: m.education || '—', blood: m.blood || '—',
+        skills: String(m.skills || '').split(',').map((x) => x.trim()).filter(Boolean), verified: true, remote: true, family: '' });
+    });
+    save();
+    if (currentRoute === 'directory') refresh('dir-list');
+  }
+
+  // Admin: join requests held in the sheet.
+  let remoteReqs = [];
+  async function loadRemoteJoins() {
+    const box = $('#remote-joins'); if (!box) return;
+    box.innerHTML = `<p class="muted">${L('Loading requests from the Google Sheet…', 'Google Sheet માંથી વિનંતીઓ લાવી રહ્યા છીએ…')}</p>`;
+    const r = await api('list', { adminToken: adminToken() });
+    if (!$('#remote-joins')) return;
+    if (!r.ok) {
+      if (r.error === 'not-admin') { setAdmin(false); toast(L('Admin session expired — please log in again', 'એડમિન સત્ર પૂરું થયું — ફરી લોગિન કરો')); location.hash = '#/login'; return; }
+      box.innerHTML = `<p class="muted">${netErr()}</p><button class="btn btn-soft btn-sm" data-action="reload-joins">${icon('refresh', 16)} ${L('Try again', 'ફરી પ્રયત્ન કરો')}</button>`;
+      return;
+    }
+    remoteReqs = r.pending || [];
+    const cnt = $('#join-count'); if (cnt) cnt.textContent = remoteReqs.length;
+    const c = r.counts || {};
+    box.innerHTML = (remoteReqs.length ? `<ul class="queue">${remoteReqs.map((p) => `
+      <li>${avatar(p.name, 36)}<div><strong>${esc(p.name)}</strong><small class="muted">${esc(p.city)} · ${esc(p.profession || cat(p.category))} · ${ago(new Date(p.submittedAt).getTime() || Date.now())}</small></div>
+        <div class="queue-act"><button class="btn btn-primary btn-sm" data-action="review" data-remote="1" data-id="${esc(p.id)}">${L('Review', 'ચકાસો')}</button></div></li>`).join('')}</ul>`
+      : `<p class="muted">${L('No join requests waiting.', 'કોઈ જોડાણ વિનંતી બાકી નથી.')}</p>`) +
+      `<div class="row-actions"><button class="btn btn-soft btn-sm" data-action="reload-joins">${icon('refresh', 16)} ${L('Refresh', 'રિફ્રેશ')}</button>
+       <span class="muted small">${L('Approved', 'મંજૂર')}: ${c.approved || 0} · ${L('Rejected', 'નામંજૂર')}: ${c.rejected || 0}</span></div>`;
+  }
+  async function decideRemote(id, decision, reason) {
+    closeModal();
+    toast(L('Saving…', 'સાચવી રહ્યા છીએ…'));
+    const r = await api('decide', { adminToken: adminToken(), id, decision, reason: reason || '' });
+    if (!r.ok) {
+      if (r.error === 'not-admin') { setAdmin(false); location.hash = '#/login'; toast(L('Admin session expired — please log in again', 'એડમિન સત્ર પૂરું થયું — ફરી લોગિન કરો')); return; }
+      toast(netErr()); return;
+    }
+    const p = remoteReqs.find((x) => x.id === id);
+    const nm = esc(p ? p.name : '');
+    toast(decision === 'approved' ? L(`${nm} approved`, `${nm} મંજૂર`) : L(`${nm} rejected`, `${nm} નામંજૂર`));
+    // The applicant on this same browser? Update locally too.
+    if (S.me && S.me.id === id) { S.me.status = decision; S.me.verified = decision === 'approved'; S.me.rejectReason = reason || ''; if (decision === 'approved') { const i = S.members.findIndex((m) => m.id === id); if (i < 0) S.members.unshift(memberFromMe(S.me)); } save(); }
+    loadRemoteJoins();
   }
   function meStatus() { if (!S.me) return 'guest'; return S.me.status || (S.me.verified ? 'approved' : 'pending'); }
   function access() { return isAdmin() ? 'admin' : meStatus() === 'approved' ? 'member' : meStatus(); }
@@ -316,7 +423,11 @@
         <button class="btn btn-text" data-action="logout">${icon('logout', 18)} ${L('Withdraw request', 'વિનંતી પાછી ખેંચો')}</button>
       </div>
     </section>
-    <p class="privacy-note center">${icon('shield', 14)} ${L('Demo tip: open “Admin login” to review and approve this request.', 'ડેમો ટીપ: આ વિનંતી ચકાસી મંજૂર કરવા “એડમિન લોગિન” ખોલો.')} <a href="#/login">${L('Admin login', 'એડમિન લોગિન')}</a></p>`;
+    ${SYNC && !rejected ? `<p class="sync-row center"><span id="sync-note" class="muted small">${L('Checking for approval… this page updates by itself.', 'મંજૂરી તપાસી રહ્યા છીએ… આ પેજ આપમેળે અપડેટ થશે.')}</span>
+      <button class="btn btn-soft btn-sm" data-action="check-now">${icon('refresh', 16)} ${L('Check now', 'હમણાં તપાસો')}</button></p>` : ''}
+    <p class="privacy-note center">${icon('shield', 14)} ${SYNC
+      ? L('The Samaj admin can approve this from any phone or computer.', 'સમાજ એડમિન કોઈ પણ ફોન કે કમ્પ્યુટર પરથી આ મંજૂર કરી શકે છે.')
+      : L('Demo tip: open “Admin login” to review and approve this request.', 'ડેમો ટીપ: આ વિનંતી ચકાસી મંજૂર કરવા “એડમિન લોગિન” ખોલો.')} <a href="#/login">${L('Admin login', 'એડમિન લોગિન')}</a></p>`;
   }
 
   V.login = function () {
@@ -1055,7 +1166,8 @@
       ['Business advertisement', 'વ્યવસાય જાહેરાત', '₹299 / month', '₹299 / મહિનો'], ['Featured promotion', 'ફીચર્ડ પ્રમોશન', '₹199 / week', '₹199 / અઠવાડિયું'],
       ['Event sponsorship', 'કાર્યક્રમ સ્પોન્સરશિપ', 'Customised', 'જરૂરિયાત મુજબ'], ['Community donations', 'સામાજિક દાન', 'Voluntary', 'સ્વૈચ્છિક']
     ];
-    const joins = S.pending.filter((p) => p.type === 'Member');
+    const joins = SYNC ? [] : S.pending.filter((p) => p.type === 'Member');
+    if (SYNC) after.push(loadRemoteJoins);
     const others = S.pending.filter((p) => p.type !== 'Member');
     const queue = (arr) => `<ul class="queue">${arr.map((p) => `
             <li>${avatar(p.name, 36)}<div><strong>${esc(p.name)}</strong><small class="muted">${esc(cat(p.type))} · ${esc(p.detail)} · ${ago(p.ts)}</small></div>
@@ -1064,9 +1176,10 @@
       `<button class="btn btn-soft" data-action="reset">${icon('refresh', 18)} ${L('Reset demo data', 'ડેમો ડેટા રીસેટ')}</button>
        <button class="btn btn-soft" data-action="admin-logout">${icon('logout', 18)} ${L('Log out', 'લોગઆઉટ')}</button>`) +
       `<section class="card join-requests">
-        <h3 class="card-title">${icon('users', 18)} ${L('Join requests', 'જોડાણ વિનંતીઓ')} <span class="count">${joins.length}</span></h3>
+        <h3 class="card-title">${icon('users', 18)} ${L('Join requests', 'જોડાણ વિનંતીઓ')} <span class="count" id="join-count">${SYNC ? '…' : joins.length}</span>
+          ${SYNC ? `<span class="badge badge-ok">${icon('check', 12)} ${L('Google Sheet connected', 'Google Sheet જોડાયેલ')}</span>` : ''}</h3>
         <p class="muted small">${L('Check that each person belongs to the Rana Samaj before approving. Only approved members can open the app.', 'મંજૂરી આપતા પહેલાં ખાતરી કરો કે વ્યક્તિ રાણા સમાજની છે. ફક્ત મંજૂર સભ્યો જ એપ ખોલી શકે છે.')}</p>
-        ${joins.length ? queue(joins) : `<p class="muted">${L('No join requests waiting.', 'કોઈ જોડાણ વિનંતી બાકી નથી.')}</p>`}
+        ${SYNC ? '<div id="remote-joins"></div>' : joins.length ? queue(joins) : `<p class="muted">${L('No join requests waiting.', 'કોઈ જોડાણ વિનંતી બાકી નથી.')}</p>`}
       </section>
       <div class="kpis">${kpis.map((k) => `<div class="kpi"><span class="module-ic">${icon(k[0], 18)}</span><strong>${k[1]}</strong><small>${L(k[2], k[3])}</small></div>`).join('')}</div>
       <div class="two-col">
@@ -1259,6 +1372,8 @@
     print() { window.print(); },
     logout() {
       if (!confirm(L('Remove your demo profile from this browser?', 'આ બ્રાઉઝરમાંથી તમારી ડેમો પ્રોફાઇલ દૂર કરવી છે?'))) return;
+      if (SYNC && S.me && S.me.token && meStatus() !== 'approved') api('withdraw', { id: S.me.id, token: S.me.token });
+      stopPoll();
       S.members = S.members.filter((m) => m.id !== (S.me && S.me.id));
       S.pending = S.pending.filter((p) => p.memberId !== (S.me && S.me.id));
       S.me = null; save(); location.hash = '#/';
@@ -1270,7 +1385,15 @@
       f.elements.consent.checked = true; f.elements.donor.checked = true;
     },
     review(el) {
-      const p = S.pending.find((x) => x.id === el.dataset.id); if (!p) return;
+      const remote = !!el.dataset.remote;
+      let p;
+      if (remote) {
+        const q = remoteReqs.find((x) => x.id === el.dataset.id); if (!q) return;
+        p = { id: q.id, name: q.name, type: 'Member', ts: new Date(q.submittedAt).getTime() || Date.now(),
+          info: { phone: q.phone, fatherName: q.fatherName, native: q.native, city: [q.city, q.country].filter(Boolean).join(', '), profession: q.profession, education: q.education, family: q.family, blood: q.blood, reference: q.reference } };
+      } else p = S.pending.find((x) => x.id === el.dataset.id);
+      if (!p) return;
+      const rAttr = remote ? ' data-remote="1"' : '';
       const info = p.info || {};
       const labels = [['phone', 'Mobile', 'મોબાઇલ'], ['fatherName', 'Father / guardian', 'પિતા / વાલી'], ['native', 'Native place', 'વતન'], ['city', 'City', 'શહેર'],
         ['profession', 'Profession', 'વ્યવસાય'], ['education', 'Education', 'શિક્ષણ'], ['family', 'Family members', 'કુટુંબના સભ્યો'], ['blood', 'Blood group', 'બ્લડ ગ્રુપ'], ['reference', 'Reference', 'સંદર્ભ']];
@@ -1284,13 +1407,15 @@
           <ul class="plain small"><li>${L('The family and native place belong to the Rana Samaj', 'પરિવાર અને વતન રાણા સમાજના છે')}</li>
           <li>${L('The mobile number is reachable (call if needed)', 'મોબાઇલ નંબર ચાલુ છે (જરૂર પડે તો ફોન કરો)')}</li>
           <li>${L('The reference, if given, knows this person', 'સંદર્ભ આપેલ હોય તો તે આ વ્યક્તિને ઓળખે છે')}</li></ul></div>` : ''}
-        <div class="row-actions"><button class="btn btn-primary" data-action="approve" data-id="${esc(p.id)}">${icon('check', 18)} ${L('Approve', 'મંજૂર કરો')}</button></div>
-        <form class="form reject-form" data-form="reject" data-id="${esc(p.id)}">
+        <div class="row-actions"><button class="btn btn-primary" data-action="approve" data-id="${esc(p.id)}"${rAttr}>${icon('check', 18)} ${L('Approve', 'મંજૂર કરો')}</button></div>
+        <form class="form reject-form" data-form="reject" data-id="${esc(p.id)}"${rAttr}>
           <label>${L('Or reject with a reason', 'અથવા કારણ સાથે નામંજૂર કરો')}<select name="reason">${reasons.map((r) => `<option value="${esc(L(r[0], r[1]))}">${L(r[0], r[1])}</option>`).join('')}</select></label>
           <div class="row-actions"><button class="btn btn-soft btn-danger" type="submit">${icon('x', 18)} ${L('Reject', 'નામંજૂર કરો')}</button></div>
         </form>`);
     },
-    approve(el) { closeModal(); moderate(el.dataset.id, true); },
+    approve(el) { if (el.dataset.remote) { decideRemote(el.dataset.id, 'approved'); return; } closeModal(); moderate(el.dataset.id, true); },
+    'reload-joins'() { loadRemoteJoins(); },
+    'check-now'(el) { el.disabled = true; checkStatus().finally(() => { el.disabled = false; }); },
     'admin-logout'() { setAdmin(false); toast(L('Logged out of admin', 'એડમિનમાંથી લોગઆઉટ થયું')); location.hash = '#/'; route(true); },
 
     /* matrimony */
@@ -1392,7 +1517,7 @@
   /* --------------------------------------------------------------- forms */
   const F = {
     search(fd) { const q = (fd.get('q') || '').trim(); if (q) location.hash = '#/search?q=' + encodeURIComponent(q); },
-    register(fd) {
+    async register(fd, form) {
       const prev = S.me;
       const approved = meStatus() === 'approved';
       const id = prev ? prev.id : uid('me_');
@@ -1405,14 +1530,26 @@
         status: approved ? 'approved' : 'pending', verified: approved, rejectReason: '',
         submittedAt: prev && meStatus() === 'pending' ? prev.submittedAt : Date.now(),
         memberNo: prev ? prev.memberNo : 'RC-2026-' + String(1000 + S.members.length + Math.floor(Math.random() * 9000)).slice(-5),
-        since: prev ? prev.since : new Date().getFullYear()
+        since: prev ? prev.since : new Date().getFullYear(),
+        token: (prev && prev.token) || ('t_' + Math.random().toString(36).slice(2) + Date.now().toString(36))
       };
+      if (SYNC && !approved) {
+        const btn = form.querySelector('button[type="submit"]');
+        const label = btn.innerHTML;
+        btn.disabled = true; btn.textContent = L('Sending…', 'મોકલી રહ્યા છીએ…');
+        const r = await api('submit', { request: me });
+        btn.disabled = false; btn.innerHTML = label;
+        if (!r.ok) {
+          toast(r.error === 'network' ? netErr() : L('Could not send the request (' + esc(r.error) + ')', 'વિનંતી મોકલી શકાઈ નથી (' + esc(r.error) + ')'));
+          return;
+        }
+      }
       S.me = me;
       if (approved) {
         const idx = S.members.findIndex((m) => m.id === id);
         if (idx >= 0) S.members[idx] = memberFromMe(me); else S.members.unshift(memberFromMe(me));
-      } else {
-        // (Re)submit the join request for the admin to review.
+      } else if (!SYNC) {
+        // (Re)submit the join request for the admin to review (this device only).
         S.pending = S.pending.filter((p) => p.memberId !== id);
         S.pending.unshift({
           id: uid('q'), memberId: id, name: me.name, type: 'Member', detail: me.city + ' · ' + (me.profession || cat(me.category)), ts: Date.now(),
@@ -1423,12 +1560,25 @@
       toast(approved ? L('Profile updated', 'પ્રોફાઇલ અપડેટ થઈ') : L('Join request sent — the Samaj admin will review it', 'જોડાણ વિનંતી મોકલી — સમાજ એડમિન તેની ચકાસણી કરશે'));
       location.hash = approved ? '#/card' : '#/';
     },
-    login(fd) {
+    async login(fd, form) {
+      if (SYNC) {
+        const btn = form.querySelector('button[type="submit"]'); btn.disabled = true;
+        const r = await api('adminLogin', { user: fd.get('user'), pass: fd.get('pass') });
+        btn.disabled = false;
+        if (r.ok) { setAdmin(true, r.token); toast(L('Welcome, Samaj admin', 'સમાજ એડમિન, આપનું સ્વાગત છે')); location.hash = '#/admin'; }
+        else if (r.error === 'network') toast(netErr());
+        else if (r.error === 'password-not-set') toast(L('Set ADMIN_PASSWORD in the Apps Script first', 'પહેલા Apps Script માં ADMIN_PASSWORD સેટ કરો'));
+        else toast(L('Incorrect username or password', 'યુઝરનેમ કે પાસવર્ડ ખોટો છે'));
+        return;
+      }
       if (String(fd.get('user')).trim().toLowerCase() === ADMIN.user && fd.get('pass') === ADMIN.pass) {
         setAdmin(true); toast(L('Welcome, Samaj admin', 'સમાજ એડમિન, આપનું સ્વાગત છે')); location.hash = '#/admin';
       } else toast(L('Incorrect username or password', 'યુઝરનેમ કે પાસવર્ડ ખોટો છે'));
     },
-    reject(fd, form) { closeModal(); moderate(form.dataset.id, false, fd.get('reason')); },
+    reject(fd, form) {
+      if (form.dataset.remote) { decideRemote(form.dataset.id, 'rejected', fd.get('reason')); return; }
+      closeModal(); moderate(form.dataset.id, false, fd.get('reason'));
+    },
     'mat-profile'(fd) {
       const gender = fd.get('gender'), age = Number(fd.get('age'));
       if (age < MIN_AGE[gender]) {
@@ -1557,6 +1707,8 @@
     app.className = 'page page-' + (ROUTES[r] || 'home');
     app.innerHTML = view(parts[1], new URLSearchParams(qs || ''));
     after.forEach((fn) => fn());
+    if (SYNC && currentRoute === '' && meStatus() === 'pending') startPoll(); else stopPoll();
+    if (SYNC && currentRoute === 'directory') syncMembers();
     if (changed && keepScroll !== true) window.scrollTo(0, 0);
     document.title = currentRoute ? `${(NAV.concat(BOTTOM).find((n) => n[0] === r) || [, , cap(r)])[2]} · Rana Connect` : 'Rana Connect';
   }
@@ -1622,4 +1774,5 @@
 
   applyPrefs();
   route();
+  if (SYNC) setTimeout(() => syncMembers(true), 1500);
 })();

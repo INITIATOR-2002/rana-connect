@@ -35,7 +35,9 @@ After the first visit, the app works offline.
 - The **single Samaj admin** logs in at `#/login`, opens **Admin → Join requests**, reviews each request against a checklist, and approves it or rejects it with a reason.
 - Once approved, the member gets the full app, the digital card and a directory listing. The Admin link is only visible while the admin is logged in.
 
-> **Demo only:** without a server, the access check and admin password live in the browser, so anyone technical can bypass them. They're also visible in the public source code. Real protection needs a backend: OTP login, an admin role and server-side approval.
+> **Sharing across devices (Google Sheet):** connect a Google Sheet and join requests and approvals work across all phones and browsers. A request made on one phone can be approved by the admin on another. Setup takes about 5 minutes; see [google-apps-script/SETUP.md](google-apps-script/SETUP.md). With the sheet connected, the admin password is checked inside Google, not in the public code.
+>
+> **Without the sheet** (`sheetUrl: ''` in `js/config.js`), everything stays on one device and the demo login is used.
 
 ## What's included
 | Module | Route |
