@@ -30,14 +30,14 @@ After the first visit, the app works offline.
 - After changing any file, bump `VERSION` in `sw.js` so installed phones get the update.
 
 ## Access: members only
-- A visitor sees only the welcome page and can **request to join**. The form asks for name, mobile, father's or guardian's name, native place (vatan) and an optional Samaj reference.
-- Until approved, the applicant sees only the **"request under review"** status page. Every other page redirects there.
-- The **single Samaj admin** logs in at `#/login`, opens **Admin → Join requests**, reviews each request against a checklist, and approves it or rejects it with a reason.
-- Once approved, the member gets the full app, the digital card and a directory listing. The Admin link is only visible while the admin is logged in.
+- **Visitors** see the welcome page, with **Member login** (mobile number + PIN) and **Request to join**.
+- **New members** fill in their details (father's or guardian's name, native place, optional Samaj reference) and choose a PIN. They see a **"request under review"** page until approved.
+- **The admin** uses a separate address: **`/rana-connect/admin/`**. There they review each join request against a checklist, approve or reject it with a reason, verify listings (businesses, vendors, clinics, help requests, matrimony profiles), post news and events, and reset forgotten PINs.
+- **Approved members** can log in on any phone or computer with their mobile number + PIN.
 
-> **Sharing across devices (Google Sheet):** connect a Google Sheet and join requests and approvals work across all phones and browsers. A request made on one phone can be approved by the admin on another. Setup takes about 5 minutes; see [google-apps-script/SETUP.md](google-apps-script/SETUP.md). With the sheet connected, the admin password is checked inside Google, not in the public code.
+> **Shared data:** with the Google Sheet connected ([google-apps-script/SETUP.md](google-apps-script/SETUP.md)), everything members do is shared across all devices: posts with photos, likes, RSVPs, mentor bookings, jobs and applications, listings, ideas, matrimony profiles and interests, and messages. Private items (messages, bookings, applications, pledges, matrimony interests) are visible only to the sender, the recipient and the admin; the sheet script enforces this.
 >
-> **Without the sheet** (`sheetUrl: ''` in `js/config.js`), everything stays on one device and the demo login is used.
+> **Without the sheet** (`sheetUrl: ''` in `js/config.js`), everything stays on one device and the demo admin login (admin / Rana@2026) is used.
 
 ## What's included
 | Module | Route |
@@ -55,7 +55,8 @@ After the first visit, the app works offline.
 | Rana Talent (achievements) | `#/talent` |
 | Samaj events + RSVP | `#/events` |
 | Helping Hands + blood donor finder | `#/help` |
-| **Rana Matrimony**: voluntary, verified, first name and initial only, no public photos, legal minimum ages enforced | `#/matrimony` |
+| **Rana Matrimony**: voluntary, verified, first name and initial only, full profile page, families choose who sees photos, contact shared after acceptance, legal minimum ages enforced | `#/matrimony`, `#/matrimony/:id` |
+| **Messages**: enquiries, replies, job applications, pledges | `#/messages` |
 | **Health Connect**: community doctors, health camps, emergency 112/108 | `#/health` |
 | **Startup Connect**: ideas, stages, co-founder/mentor/investor needs | `#/startup` |
 | **Rana News**: notices, committee updates, announcements | `#/news` |

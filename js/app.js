@@ -6,6 +6,10 @@
   /* ---------------------------------------------------------------- state */
   const KEY = 'rc_demo_v1';
   const PREFS = 'rc_prefs_v1';
+  // Lists rebuilt from sample content + shared records on every load (never stored).
+  const DERIVED = ['posts', 'bazaar', 'vendors', 'requirements', 'jobs', 'achievements', 'events', 'healthCamps', 'startups',
+    'news', 'mentors', 'doctors', 'helpRequests', 'matrimony', 'bookings', 'applications', 'myMat', 'matInterest', 'matAccepted',
+    'congratulated', 'ideaInterest', 'enquiries'];
 
   function load() {
     try {
@@ -22,7 +26,14 @@
     } catch (e) { /* storage unavailable */ }
     return window.RC_SEED();
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } }
+  // Lists rebuilt from records (DERIVED) are not stored; if storage is full, photos are dropped from the cache first.
+  function save() {
+    const skip = (k) => DERIVED.includes(k);
+    try { localStorage.setItem(KEY, JSON.stringify(S, function (k, v) { return this === S && skip(k) ? undefined : v; })); }
+    catch (e) {
+      try { localStorage.setItem(KEY, JSON.stringify(S, function (k, v) { return (this === S && skip(k)) || k === 'image' ? undefined : v; })); } catch (e2) { }
+    }
+  }
   function loadPrefs() {
     try { return Object.assign({ lang: 'en', theme: null }, JSON.parse(localStorage.getItem(PREFS) || '{}')); }
     catch (e) { return { lang: 'en', theme: null }; }
@@ -238,7 +249,8 @@
   V.modules = function () {
     return pageHead('grid', 'All modules', 'બધા મોડ્યુલ્સ', 'Explore every part of Rana Connect', 'રાણા કનેક્ટના દરેક વિભાગ જુઓ') +
       moduleGrid(MODULES.concat([
-        { r: S.me ? 'card' : 'register', ic: 'idcard', en: 'My Card', gu: 'મારું કાર્ડ', sen: 'Digital membership card', sgu: 'ડિજિટલ સભ્યપદ કાર્ડ' }
+        { r: S.me ? 'card' : 'register', ic: 'idcard', en: 'My Card', gu: 'મારું કાર્ડ', sen: 'Digital membership card', sgu: 'ડિજિટલ સભ્યપદ કાર્ડ' },
+        { r: 'messages', ic: 'feed', en: 'Messages', gu: 'સંદેશાઓ', sen: 'Enquiries & replies', sgu: 'પૂછપરછ અને જવાબ' }
       ].concat(isAdmin() ? [{ r: 'admin', ic: 'shield', en: 'Admin', gu: 'એડમિન', sen: 'Join requests & reports', sgu: 'જોડાણ વિનંતીઓ અને અહેવાલ' }] : [])));
   };
 
@@ -299,7 +311,7 @@
       if (idx >= 0) S.members[idx] = memberFromMe(S.me); else S.members.unshift(memberFromMe(S.me));
       save(); stopPoll();
       toast(L('Your request is approved — welcome to Rana Connect!', 'તમારી વિનંતી મંજૂર થઈ — રાણા કનેક્ટમાં આપનું સ્વાગત છે!'));
-      route(true); syncMembers(true);
+      route(true); syncMembers(true); pull();
     } else if (r.status === 'rejected') {
       S.me.status = 'rejected'; S.me.verified = false; S.me.rejectReason = r.rejectReason || '';
       save(); stopPoll(); route(true);
@@ -324,6 +336,226 @@
     if (currentRoute === 'directory') refresh('dir-list');
   }
 
+  // Members approved before PINs existed: ask them once to choose a PIN.
+  async function askForPinIfMissing() {
+    if (!SYNC || meStatus() !== 'approved' || !S.me.token || S.me.hasPin) return;
+    const r = await api('status', { id: S.me.id, token: S.me.token });
+    if (!r.ok) return;
+    if (r.hasPin) { S.me.hasPin = true; save(); return; }
+    if (r.hasPin === undefined) return; // older Apps Script without PIN support
+    openModal(L('Set your login PIN', 'તમારો લોગિન PIN સેટ કરો'), `<form class="form" data-form="set-pin">
+      <p class="muted">${L('Choose a 4–6 digit PIN. You will use your mobile number and this PIN to log in on any other phone or computer.', '4–6 અંકનો PIN પસંદ કરો. બીજા કોઈ ફોન કે કમ્પ્યુટર પર લોગિન કરવા મોબાઇલ નંબર અને આ PIN વાપરશો.')}</p>
+      <label>${L('PIN', 'PIN')}<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" required autocomplete="new-password"></label>
+      <label>${L('Confirm PIN', 'PIN ફરી લખો')}<input name="pin2" type="password" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" required autocomplete="new-password"></label>
+      ${submitRow('Save PIN', 'PIN સાચવો')}</form>`);
+  }
+
+  /* ======================================================================
+     Shared module data. Every member action (a post, a like, an RSVP, a
+     booking, a listing …) is ONE record. With a Google Sheet connected the
+     records live in its "Records" tab and every device pulls them; without
+     one they simply stay in this browser. Built-in sample content (BASE) is
+     always shown underneath, and real activity is layered on top.
+     ====================================================================== */
+  const BASE = window.RC_SEED();
+  const VERIFY = ['bazaar', 'vendor', 'doctor', 'helpreq', 'matrimony'];
+  const ADMIN_COLLS = ['news', 'event'];
+  ['rec', 'savedPosts', 'demoAccepted', 'matShort'].forEach((k) => { if (!S[k] || typeof S[k] !== 'object') S[k] = {}; });
+
+  const isMember = () => !!(S.me && meStatus() === 'approved');
+  const myId = () => (isMember() ? S.me.id : isAdmin() ? 'admin' : 'local');
+  const myName = () => (isMember() ? S.me.name : isAdmin() ? 'Samaj Admin' : (S.me ? S.me.name : 'Guest'));
+  const creds = (coll) => (ADMIN_COLLS.includes(coll) || !isMember()) ? { adminToken: adminToken() } : { id: S.me.id, token: S.me.token };
+  const recList = (coll) => Object.values(S.rec).filter((r) => r.coll === coll && r.deleted !== '1')
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const recsFor = (coll, target) => recList(coll).filter((r) => r.data && r.data.target === target);
+  const mineFor = (coll, target) => recsFor(coll, target).some((r) => r.owner === myId());
+  const tsOf = (r) => Date.parse(r.createdAt) || Date.now();
+  const shown = (r) => !VERIFY.includes(r.coll) || r.verified === '1' || r.owner === myId() || isAdmin();
+  const memberLink = (ownerId) => (S.me && ownerId === S.me.id ? ownerId : 's_' + ownerId);
+  const safeId = (s) => String(s).replace(/[^A-Za-z0-9_|:.-]/g, '_').slice(0, 90);
+
+  // Rebuild every module's list from the sample content + shared records.
+  function rebuild() {
+    const B = BASE, cnt = (coll, id) => recsFor(coll, id).length;
+    const fromRec = (coll, extra) => recList(coll).filter(shown).map((r) => Object.assign({}, r.data, extra ? extra(r) : {},
+      { id: r.id, ownerId: r.owner, remote: true, pendingVerify: VERIFY.includes(coll) && r.verified !== '1' }));
+    const copy = (arr) => (arr || []).map((x) => Object.assign({}, x));
+
+    S.posts = fromRec('post', (r) => ({ author: r.ownerName, ts: tsOf(r), image: r.image || '' })).concat(copy(B.posts));
+    S.posts.forEach((p) => { p.helpful = (p.remote ? 0 : p.helpful || 0) + cnt('like', p.id); p.liked = mineFor('like', p.id); p.saved = !!S.savedPosts[p.id]; });
+
+    S.bazaar = fromRec('bazaar', (r) => ({ owner: r.ownerName })).concat(copy(B.bazaar));
+    S.vendors = fromRec('vendor', (r) => ({ verified: r.verified === '1', rating: 0 })).concat(copy(B.vendors));
+    S.requirements = fromRec('requirement', (r) => ({ by: r.ownerName, ts: tsOf(r), quotes: 0 })).concat(copy(B.requirements));
+    S.requirements.forEach((q) => { q.quotes = (q.quotes || 0) + cnt('quote', q.id); q.quoted = mineFor('quote', q.id); });
+    S.jobs = fromRec('job', (r) => ({ postedBy: r.ownerName, ts: tsOf(r) })).concat(copy(B.jobs));
+    S.jobs.forEach((j) => { j.skills = Array.isArray(j.skills) ? j.skills : []; j.applied = mineFor('application', j.id); });
+    S.achievements = fromRec('achievement', () => ({ congrats: 0 })).concat(copy(B.achievements));
+    S.congratulated = {};
+    S.achievements.forEach((a) => { a.congrats = (a.congrats || 0) + cnt('congrats', a.id); if (mineFor('congrats', a.id)) S.congratulated[a.id] = 1; });
+    S.events = fromRec('event', () => ({ going: 0 })).concat(copy(B.events));
+    S.events.forEach((e) => { e.going = (e.going || 0) + cnt('rsvp', e.id); e.rsvp = mineFor('rsvp', e.id); });
+    S.healthCamps = copy(B.healthCamps);
+    S.healthCamps.forEach((c) => { c.registered = (c.registered || 0) + cnt('camprsvp', c.id); c.rsvp = mineFor('camprsvp', c.id); });
+    S.startups = fromRec('idea', (r) => ({ founder: r.ownerName, interested: 0 })).concat(copy(B.startups));
+    S.ideaInterest = {};
+    S.startups.forEach((s) => { s.needs = Array.isArray(s.needs) ? s.needs : []; s.interested = (s.interested || 0) + cnt('ideaint', s.id); if (mineFor('ideaint', s.id)) S.ideaInterest[s.id] = 1; });
+    S.news = fromRec('news', (r) => ({ by: r.ownerName, date: String(r.createdAt).slice(0, 10) })).concat(copy(B.news));
+    S.mentors = fromRec('mentor', (r) => ({ name: r.ownerName, memberId: memberLink(r.owner), sessions: 0, rating: 0 })).concat(copy(B.mentors));
+    S.mentors.forEach((m) => { m.topics = Array.isArray(m.topics) ? m.topics : []; });
+    S.doctors = fromRec('doctor', (r) => ({ name: r.data.name || r.ownerName })).concat(copy(B.doctors));
+    S.helpRequests = fromRec('helpreq', (r) => ({ verified: r.verified === '1', raised: 0 })).concat(copy(B.helpRequests));
+    S.helpRequests.forEach((h) => { h.pledges = cnt('pledge', h.id); });
+
+    S.matrimony = fromRec('matrimony').concat(copy(B.matrimony));
+    S.myMat = S.matrimony.find((p) => p.remote && p.ownerId === myId()) || null;
+    S.matInterest = {}; S.matAccepted = {};
+    S.matrimony.forEach((p) => {
+      if (mineFor('matint', p.id)) S.matInterest[p.id] = 1;
+      if (S.demoAccepted[p.id] || recList('matacc').some((r) => r.data.target === p.id && r.toId === myId())) S.matAccepted[p.id] = 1;
+    });
+
+    S.bookings = recList('booking').filter((r) => r.owner === myId()).map((r) => r.data);
+    S.applications = recList('application').filter((r) => r.owner === myId()).map((r) => r.data);
+    S.enquiries = recList('msg').length;
+  }
+
+  const syncErr = (r) => r.error === 'network' ? netErr()
+    : r.error === 'unknown-action' || r.error === 'bad-collection' ? L('The Google Sheet script needs updating — ask the admin (see SETUP.md).', 'Google Sheet સ્ક્રિપ્ટ અપડેટ કરવી પડશે — એડમિનને કહો (SETUP.md જુઓ).')
+      : r.error === 'forbidden' ? L('Only approved members can do this — please log in again.', 'ફક્ત મંજૂર સભ્યો જ આ કરી શકે — ફરી લોગિન કરો.')
+        : r.error === 'admin-only' ? L('Only the Samaj admin can do this.', 'ફક્ત સમાજ એડમિન જ આ કરી શકે.')
+          : L('Could not save (' + esc(r.error) + ')', 'સાચવી શકાયું નથી (' + esc(r.error) + ')');
+
+  // Save one record: shows instantly on this device, then goes to the sheet.
+  async function put(coll, id, data, opts) {
+    opts = opts || {};
+    id = safeId(id);
+    const key = coll + ':' + id, prev = S.rec[key], now = new Date().toISOString();
+    const adminItem = ADMIN_COLLS.includes(coll);
+    S.rec[key] = {
+      key, coll, id, owner: prev ? prev.owner : (adminItem ? 'admin' : myId()), ownerName: prev ? prev.ownerName : (adminItem ? 'Samaj Admin' : myName()),
+      toId: opts.toId || '', vis: '', verified: VERIFY.includes(coll) && !isAdmin() ? '' : '1', deleted: '',
+      createdAt: prev ? prev.createdAt : now, updatedAt: now, data, image: opts.image || ''
+    };
+    rebuild(); save();
+    if (!SYNC) return true;
+    const r = await api('put', Object.assign({ rec: { coll, id, data, image: opts.image || '', toId: opts.toId || '' } }, creds(coll)));
+    if (!r.ok) {
+      if (prev) S.rec[key] = prev; else delete S.rec[key];
+      rebuild(); save(); rerender(); toast(syncErr(r)); return false;
+    }
+    S.rec[key] = Object.assign(r.rec, { image: opts.image || '' });
+    rebuild(); save();
+    return true;
+  }
+  async function del(coll, id) {
+    id = safeId(id);
+    const key = coll + ':' + id, prev = S.rec[key];
+    if (!prev) return true;
+    delete S.rec[key]; rebuild(); save();
+    if (!SYNC) return true;
+    const r = await api('del', Object.assign({ coll, recId: id }, creds(coll)));
+    if (!r.ok) { S.rec[key] = prev; rebuild(); save(); rerender(); toast(syncErr(r)); return false; }
+    return true;
+  }
+  // Per-member on/off records (like, RSVP, congratulate …): id = target|member.
+  async function toggle(coll, target, data, opts) {
+    const id = target + '|' + myId();
+    if (mineFor(coll, target)) { await del(coll, id); return false; }
+    await put(coll, id, Object.assign({ target }, data || {}), opts);
+    return true;
+  }
+
+  // Pull new and changed records from the sheet.
+  let pulling = false;
+  async function pull() {
+    if (!SYNC || pulling || !(isMember() || isAdmin())) return;
+    pulling = true;
+    const r = await api('pull', Object.assign({ since: S.recSince || '' }, isMember() ? { id: S.me.id, token: S.me.token } : { adminToken: adminToken() }));
+    pulling = false;
+    if (!r.ok) return;
+    let changed = false;
+    (r.records || []).forEach((x) => {
+      const cur = S.rec[x.key];
+      if (x.deleted === '1') { if (cur) { delete S.rec[x.key]; changed = true; } return; }
+      if (cur && cur.updatedAt === x.updatedAt) return;
+      S.rec[x.key] = x; changed = true;
+    });
+    // Look back a few seconds next time so nothing written at the same moment is missed.
+    S.recSince = new Date((Date.parse(r.now) || Date.now()) - 5000).toISOString();
+    save();
+    if (changed) { rebuild(); rerender(); }
+  }
+  function resetShared() { S.rec = {}; S.recSince = ''; S.demoAccepted = {}; rebuild(); save(); }
+  // Re-draw the current page after new data arrives — but never under someone's fingers.
+  function rerender() {
+    const a = document.activeElement;
+    if (!$('#modal-root').hidden || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+    route(true);
+  }
+
+  // Compress a photo to a small JPEG (≤ ~45 KB) so it fits in one sheet cell.
+  function compressImage(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !/^image\//.test(file.type)) { reject(new Error('not-image')); return; }
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        let size = 720, q = 0.72, out = '';
+        for (let i = 0; i < 10; i++) {
+          const k = Math.min(1, size / Math.max(img.width, img.height));
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          out = c.toDataURL('image/jpeg', q);
+          if (out.length <= 45000) break;
+          if (q > 0.45) q -= 0.1; else size = Math.round(size * 0.8);
+        }
+        out.length <= 48000 ? resolve(out) : reject(new Error('too-big'));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad-image')); };
+      img.src = url;
+    });
+  }
+  let pendingPhoto = '';
+
+  // Admin: shared listings waiting for verification.
+  const COLL_NAME = { bazaar: ['Business', 'વ્યવસાય'], vendor: ['Vendor', 'વેન્ડર'], doctor: ['Clinic', 'ક્લિનિક'], helpreq: ['Help request', 'સહાય વિનંતી'], matrimony: ['Matrimony', 'મેટ્રિમોની'] };
+  async function loadPendingRecords() {
+    const box = $('#remote-verify'); if (!box) return;
+    const r = await api('pendingRecords', { adminToken: adminToken() });
+    if (!$('#remote-verify')) return;
+    if (!r.ok) { box.innerHTML = `<p class="muted small">${syncErr(r)}</p>`; return; }
+    const list = r.records || [];
+    const cnt = $('#verify-count'); if (cnt) cnt.textContent = list.length;
+    box.innerHTML = list.length ? `<ul class="queue">${list.map((x) => {
+      const d = x.data || {}, nm = COLL_NAME[x.coll] || [x.coll, x.coll];
+      const title = d.name || d.fullName || d.title || x.id;
+      const detail = [d.city, d.category || d.specialty || d.type || d.profession, d.need].filter(Boolean).join(' · ');
+      return `<li>${avatar(title, 36)}<div><strong>${esc(title)}</strong><small class="muted">${L(nm[0], nm[1])} · ${esc(detail)} · ${L('by', 'દ્વારા')} ${esc(x.ownerName)}</small></div>
+        <div class="queue-act"><button class="icon-btn ok" data-action="verify-rec" data-key="${esc(x.key)}" data-ok="1" aria-label="${L('Approve', 'મંજૂર')}">${icon('check', 18)}</button>
+        <button class="icon-btn no" data-action="verify-rec" data-key="${esc(x.key)}" data-ok="0" aria-label="${L('Reject', 'નામંજૂર')}">${icon('x', 18)}</button></div></li>`;
+    }).join('')}</ul>` : `<p class="muted">${L('All caught up. Nothing pending.', 'બધું પૂર્ણ. કંઈ બાકી નથી.')}</p>`;
+  }
+
+  // Admin: approved members, with PIN reset.
+  async function loadAdminMembers() {
+    const box = $('#admin-members'); if (!box) return;
+    const r = await api('adminMembers', { adminToken: adminToken() });
+    if (!$('#admin-members')) return;
+    if (!r.ok) {
+      box.innerHTML = `<p class="muted small">${r.error === 'unknown-action'
+        ? L('Update the Apps Script to the latest version to manage member PINs (see SETUP.md).', 'સભ્યોના PIN સંભાળવા Apps Script નવા વર્ઝનમાં અપડેટ કરો (SETUP.md જુઓ).') : netErr()}</p>`;
+      return;
+    }
+    const list = r.members || [];
+    box.innerHTML = list.length ? `<ul class="queue">${list.map((m) => `
+      <li>${avatar(m.name, 36)}<div><strong>${esc(m.name)}</strong><small class="muted">${esc(m.city)} · ${esc(m.phone)} · ${m.hasPin ? L('PIN set', 'PIN સેટ') : L('No PIN yet', 'PIN નથી')}</small></div>
+        <div class="queue-act"><button class="btn btn-soft btn-sm" data-action="reset-pin" data-id="${esc(m.id)}" data-name="${esc(m.name)}">${icon('key', 16)} ${L('Reset PIN', 'PIN રીસેટ')}</button></div></li>`).join('')}</ul>`
+      : `<p class="muted">${L('No approved members yet.', 'હજુ કોઈ મંજૂર સભ્ય નથી.')}</p>`;
+  }
+
   // Admin: join requests held in the sheet.
   let remoteReqs = [];
   async function loadRemoteJoins() {
@@ -332,7 +564,7 @@
     const r = await api('list', { adminToken: adminToken() });
     if (!$('#remote-joins')) return;
     if (!r.ok) {
-      if (r.error === 'not-admin') { setAdmin(false); toast(L('Admin session expired — please log in again', 'એડમિન સત્ર પૂરું થયું — ફરી લોગિન કરો')); location.hash = '#/login'; return; }
+      if (r.error === 'not-admin') { setAdmin(false); toast(L('Admin session expired — please log in again', 'એડમિન સત્ર પૂરું થયું — ફરી લોગિન કરો')); location.hash = '#/admin-login'; return; }
       box.innerHTML = `<p class="muted">${netErr()}</p><button class="btn btn-soft btn-sm" data-action="reload-joins">${icon('refresh', 16)} ${L('Try again', 'ફરી પ્રયત્ન કરો')}</button>`;
       return;
     }
@@ -351,20 +583,21 @@
     toast(L('Saving…', 'સાચવી રહ્યા છીએ…'));
     const r = await api('decide', { adminToken: adminToken(), id, decision, reason: reason || '' });
     if (!r.ok) {
-      if (r.error === 'not-admin') { setAdmin(false); location.hash = '#/login'; toast(L('Admin session expired — please log in again', 'એડમિન સત્ર પૂરું થયું — ફરી લોગિન કરો')); return; }
+      if (r.error === 'not-admin') { setAdmin(false); location.hash = '#/admin-login'; toast(L('Admin session expired — please log in again', 'એડમિન સત્ર પૂરું થયું — ફરી લોગિન કરો')); return; }
       toast(netErr()); return;
     }
     const p = remoteReqs.find((x) => x.id === id);
     const nm = esc(p ? p.name : '');
     toast(decision === 'approved' ? L(`${nm} approved`, `${nm} મંજૂર`) : L(`${nm} rejected`, `${nm} નામંજૂર`));
     // The applicant on this same browser? Update locally too.
+    loadAdminMembers();
     if (S.me && S.me.id === id) { S.me.status = decision; S.me.verified = decision === 'approved'; S.me.rejectReason = reason || ''; if (decision === 'approved') { const i = S.members.findIndex((m) => m.id === id); if (i < 0) S.members.unshift(memberFromMe(S.me)); } save(); }
     loadRemoteJoins();
   }
   function meStatus() { if (!S.me) return 'guest'; return S.me.status || (S.me.verified ? 'approved' : 'pending'); }
   function access() { return isAdmin() ? 'admin' : meStatus() === 'approved' ? 'member' : meStatus(); }
   const hasAccess = () => { const a = access(); return a === 'admin' || a === 'member'; };
-  const OPEN_ROUTES = ['', 'register', 'login'];
+  const OPEN_ROUTES = ['', 'register', 'login', 'admin-login'];
 
   function gateView() {
     const steps = [
@@ -380,10 +613,10 @@
         <h1>Rana Connect</h1>
         <p class="hero-tag">${L('Connect People. Create Opportunities. Grow Together.', 'લોકોને જોડીએ. તકો સર્જીએ. સાથે મળી આગળ વધીએ.')}</p>
         <p class="hero-values">શિક્ષણ • સંસ્કાર • સહયોગ • પ્રગતિ</p>
-        <p class="gate-note">${L('A private platform for members of the Rana Samaj. Request to join — once the Samaj admin reviews and approves your request, the whole app opens for you.', 'રાણા સમાજના સભ્યો માટેનું ખાનગી પ્લેટફોર્મ. જોડાવાની વિનંતી કરો — સમાજ એડમિન ચકાસીને મંજૂરી આપે પછી આખી એપ તમારા માટે ખુલી જશે.')}</p>
+        <p class="gate-note">${L('A private platform for members of the Rana Samaj. Existing members log in with their mobile number and PIN. New? Request to join — the Samaj admin reviews every request.', 'રાણા સમાજના સભ્યો માટેનું ખાનગી પ્લેટફોર્મ. સભ્યો મોબાઇલ નંબર અને PIN થી લોગિન કરે. નવા છો? જોડાવાની વિનંતી કરો — સમાજ એડમિન દરેક વિનંતી ચકાસે છે.')}</p>
         <div class="hero-cta">
-          <a class="btn btn-light" href="#/register">${icon('idcard', 18)} ${L('Request to join', 'જોડાવાની વિનંતી કરો')}</a>
-          <a class="btn btn-ghost-light" href="#/login">${icon('shield', 18)} ${L('Admin login', 'એડમિન લોગિન')}</a>
+          <a class="btn btn-light" href="#/login">${icon('lock', 18)} ${L('Member login', 'સભ્ય લોગિન')}</a>
+          <a class="btn btn-ghost-light" href="#/register">${icon('idcard', 18)} ${L('New? Request to join', 'નવા છો? જોડાવાની વિનંતી કરો')}</a>
         </div>
       </div>
     </section>
@@ -427,15 +660,30 @@
       <button class="btn btn-soft btn-sm" data-action="check-now">${icon('refresh', 16)} ${L('Check now', 'હમણાં તપાસો')}</button></p>` : ''}
     <p class="privacy-note center">${icon('shield', 14)} ${SYNC
       ? L('The Samaj admin can approve this from any phone or computer.', 'સમાજ એડમિન કોઈ પણ ફોન કે કમ્પ્યુટર પરથી આ મંજૂર કરી શકે છે.')
-      : L('Demo tip: open “Admin login” to review and approve this request.', 'ડેમો ટીપ: આ વિનંતી ચકાસી મંજૂર કરવા “એડમિન લોગિન” ખોલો.')} <a href="#/login">${L('Admin login', 'એડમિન લોગિન')}</a></p>`;
+      : L('Demo tip: open “Admin login” to review and approve this request.', 'ડેમો ટીપ: આ વિનંતી ચકાસી મંજૂર કરવા “એડમિન લોગિન” ખોલો.') + ` <a href="#/admin-login">${L('Admin login', 'એડમિન લોગિન')}</a>`}</p>`;
   }
 
   V.login = function () {
     return `${homeBtn()}<section class="card login-card">
+      <div class="status-ic">${icon('lock', 32)}</div>
+      <h1>${L('Member login', 'સભ્ય લોગિન')}</h1>
+      <p class="muted">${L('Use the mobile number and PIN you chose when you joined. Works on any phone or computer.', 'જોડાતી વખતે પસંદ કરેલ મોબાઇલ નંબર અને PIN વાપરો. કોઈ પણ ફોન કે કમ્પ્યુટર પર ચાલે.')}</p>
+      <form class="form" data-form="member-login" autocomplete="on">
+        <label>${L('Mobile number', 'મોબાઇલ નંબર')}<input name="phone" required inputmode="tel" autocomplete="tel" placeholder="98765 43210"></label>
+        <label>${L('PIN (4–6 digits)', 'PIN (4–6 અંક)')}<input name="pin" type="password" required inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="current-password"></label>
+        <div class="row-actions"><button class="btn btn-primary" type="submit">${icon('lock', 18)} ${L('Log in', 'લોગિન')}</button></div>
+      </form>
+      <p class="muted small login-foot">${L('New to Rana Connect?', 'રાણા કનેક્ટમાં નવા છો?')} <a href="#/register">${L('Request to join', 'જોડાવાની વિનંતી કરો')}</a></p>
+      <p class="muted small">${L('Forgot your PIN? Ask the Samaj admin to reset it.', 'PIN ભૂલી ગયા? સમાજ એડમિનને રીસેટ કરવા કહો.')}</p>
+    </section>`;
+  };
+
+  V.adminLogin = function () {
+    return `${homeBtn()}<section class="card login-card">
       <div class="status-ic">${icon('shield', 32)}</div>
       <h1>${L('Admin login', 'એડમિન લોગિન')}</h1>
       <p class="muted">${L('Only the Samaj admin can review and approve join requests.', 'ફક્ત સમાજ એડમિન જ જોડાણ વિનંતીઓ ચકાસી મંજૂર કરી શકે છે.')}</p>
-      <form class="form" data-form="login" autocomplete="off">
+      <form class="form" data-form="admin-login" autocomplete="off">
         <label>${L('Username', 'યુઝરનેમ')}<input name="user" required autocapitalize="none" autocomplete="username"></label>
         <label>${L('Password', 'પાસવર્ડ')}<input name="pass" type="password" required autocomplete="current-password"></label>
         <div class="row-actions"><button class="btn btn-primary" type="submit">${icon('lock', 18)} ${L('Log in', 'લોગિન')}</button></div>
@@ -459,7 +707,7 @@
         <span class="tag tag-blood">${icon('drop', 12)} ${esc(m.blood)}</span></div>
       <div class="row-actions">
         <a class="btn btn-soft btn-sm" href="#/member/${esc(m.id)}">${L('View profile', 'પ્રોફાઇલ જુઓ')}</a>
-        <button class="btn btn-primary btn-sm" data-action="connect" data-name="${esc(m.name)}">${icon('plus', 16)} ${L('Connect', 'જોડાઓ')}</button>
+        <button class="btn btn-primary btn-sm" data-action="connect" data-name="${esc(m.name)}" data-to="${esc(m.remote ? String(m.id).replace(/^s_/, '') : '')}">${icon('plus', 16)} ${L('Connect', 'જોડાઓ')}</button>
       </div>
     </article>`;
   }
@@ -513,8 +761,8 @@
         </div>
         <div class="tags">${(m.skills || []).map((s) => `<span class="tag">${esc(s)}</span>`).join('')}</div>
         <div class="row-actions">
-          <button class="btn btn-primary" data-action="connect" data-name="${esc(m.name)}">${icon('plus', 18)} ${L('Connect', 'જોડાઓ')}</button>
-          <button class="btn btn-soft" data-action="enquiry" data-name="${esc(m.name)}">${icon('send', 18)} ${L('Message', 'સંદેશ')}</button>
+          <button class="btn btn-primary" data-action="connect" data-name="${esc(m.name)}" data-to="${esc(m.remote ? String(m.id).replace(/^s_/, '') : '')}">${icon('plus', 18)} ${L('Connect', 'જોડાઓ')}</button>
+          <button class="btn btn-soft" data-action="enquiry" data-name="${esc(m.name)}" data-to="${esc(m.remote ? String(m.id).replace(/^s_/, '') : '')}">${icon('send', 18)} ${L('Message', 'સંદેશ')}</button>
           ${mentor ? `<a class="btn btn-soft" href="#/mentors">${icon('clock', 18)} ${L('Book mentor session', 'મેન્ટર સત્ર બુક કરો')}</a>` : ''}
           ${biz ? `<a class="btn btn-soft" href="#/bazaar">${icon('store', 18)} ${esc(biz.name)}</a>` : ''}
           <button class="btn btn-soft" data-action="share" data-title="${esc(m.name)} — Rana Connect">${icon('share', 18)} ${L('Share', 'શેર')}</button>
@@ -558,6 +806,9 @@
           <label>${L('Family members', 'કુટુંબના સભ્યો')}<input name="family" type="number" min="1" max="30" value="${esc(me.family || 4)}"></label>
           <label class="span-2">${L('Skills (comma separated)', 'કૌશલ્ય (અલ્પવિરામથી અલગ)')}<input name="skills" value="${esc((me.skills || []).join(', '))}" placeholder="Java, Teaching, Accounting"></label>
           <label class="span-2">${L('Reference: a Samaj member who knows you (optional)', 'સંદર્ભ: તમને ઓળખતા સમાજના સભ્ય (વૈકલ્પિક)')}<input name="reference" value="${esc(me.reference)}" placeholder="${L('Name and city', 'નામ અને શહેર')}"></label>
+          ${SYNC && !approved ? `<label>${L('Choose a PIN (4–6 digits)', 'PIN પસંદ કરો (4–6 અંક)')}${S.me ? '' : ' *'}<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" ${S.me ? '' : 'required'} autocomplete="new-password" placeholder="${S.me ? L('Leave empty to keep your PIN', 'જૂનો PIN રાખવા ખાલી રાખો') : '••••'}"></label>
+          <label>${L('Confirm PIN', 'PIN ફરી લખો')}${S.me ? '' : ' *'}<input name="pin2" type="password" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" ${S.me ? '' : 'required'} autocomplete="new-password"></label>
+          <p class="muted small span-2">${icon('lock', 13)} ${L('You will log in with your mobile number and this PIN on any phone or computer.', 'કોઈ પણ ફોન કે કમ્પ્યુટર પર તમે મોબાઇલ નંબર અને આ PIN થી લોગિન કરશો.')}</p>` : ''}
         </div>
         <label class="check"><input type="checkbox" name="donor" ${me.donor ? 'checked' : ''}> ${L('I am willing to be listed as a blood donor', 'હું રક્તદાતા તરીકે નોંધાવા તૈયાર છું')}</label>
         <label class="check"><input type="checkbox" name="consent" required ${S.me ? 'checked' : ''}> ${L('I agree to share my profile with verified Samaj members.', 'હું મારી પ્રોફાઇલ ચકાસાયેલ સમાજ સભ્યો સાથે શેર કરવા સંમત છું.')} *</label>
@@ -606,7 +857,8 @@
         <button class="btn btn-primary" data-action="print">${icon('printer', 18)} ${L('Print / Save PDF', 'પ્રિન્ટ / PDF')}</button>
         <button class="btn btn-soft" data-action="share" data-title="${esc(me.name)} — Rana Connect">${icon('share', 18)} ${L('Share', 'શેર')}</button>
         <a class="btn btn-soft" href="#/register">${L('Edit profile', 'પ્રોફાઇલ સુધારો')}</a>
-        <button class="btn btn-text" data-action="logout">${icon('logout', 18)} ${L('Remove my demo profile', 'મારી ડેમો પ્રોફાઇલ દૂર કરો')}</button>
+        ${SYNC ? `<button class="btn btn-text" data-action="member-logout">${icon('logout', 18)} ${L('Log out', 'લોગઆઉટ')}</button>`
+          : `<button class="btn btn-text" data-action="logout">${icon('logout', 18)} ${L('Remove my demo profile', 'મારી ડેમો પ્રોફાઇલ દૂર કરો')}</button>`}
       </div>
       <p class="privacy-note center">${icon('shield', 14)} ${L('Membership approved by the Samaj admin.', 'સભ્યપદ સમાજ એડમિન દ્વારા મંજૂર.')}</p>`;
   };
@@ -637,16 +889,19 @@
         <div><strong>${esc(p.author)}</strong><small class="muted">${esc(p.role)} · ${ago(p.ts)}</small></div>
         <span class="badge badge-cat cat-${esc(p.category)}">${esc(cat(p.category))}</span></header>
       <h3>${esc(p.title)}</h3>
-      <p>${esc(p.body)}</p>
+      ${p.body ? `<p>${esc(p.body)}</p>` : ''}
+      ${p.image ? `<img class="post-img" src="${esc(p.image)}" alt="${L('Photo shared with the post', 'પોસ્ટ સાથેનો ફોટો')}" loading="lazy">` : ''}
       <footer class="post-actions">
         <button class="pa ${p.liked ? 'on' : ''}" data-action="helpful" data-id="${esc(p.id)}">${icon('thumb', 16)} ${L('Helpful', 'ઉપયોગી')} · ${p.helpful}</button>
-        <button class="pa" data-action="enquiry" data-name="${esc(p.author)}">${icon('send', 16)} ${L('Enquiry', 'પૂછપરછ')}</button>
+        ${p.remote && p.ownerId === myId() ? `<button class="pa" data-action="delete-own" data-coll="post" data-id="${esc(p.id)}">${icon('x', 16)} ${L('Delete', 'કાઢી નાખો')}</button>`
+          : `<button class="pa" data-action="enquiry" data-name="${esc(p.author)}" data-to="${esc(p.ownerId || '')}" data-about="${esc(p.title)}">${icon('send', 16)} ${L('Reply', 'જવાબ')}</button>`}
         <button class="pa ${p.saved ? 'on' : ''}" data-action="save-post" data-id="${esc(p.id)}">${icon('bookmark', 16)} ${p.saved ? L('Saved', 'સાચવ્યું') : L('Save', 'સાચવો')}</button>
         <button class="pa" data-action="share" data-title="${esc(p.title)}">${icon('share', 16)} ${L('Share', 'શેર')}</button>
       </footer>
     </article>`;
   }
 
+  const photoPreview = (src) => `<div class="pp"><img src="${esc(src)}" alt=""><button type="button" class="icon-btn" data-action="remove-photo" aria-label="Remove photo">${icon('x', 16)}</button></div>`;
   V.feed = function () {
     const cats = ['All', 'Business', 'Jobs', 'Education', 'Social'];
     const list = () => {
@@ -659,7 +914,9 @@
         <form class="card composer" data-form="post">
           <div class="composer-top">${avatar(who, 40)}<input name="title" required maxlength="90" placeholder="${L('What do you need or offer?', 'તમારે શું જોઈએ છે કે શું આપી શકો?')}"></div>
           <textarea name="body" rows="2" maxlength="400" placeholder="${L('Add details (optional)', 'વિગતો ઉમેરો (વૈકલ્પિક)')}"></textarea>
+          <div id="photo-preview" class="photo-preview">${pendingPhoto ? photoPreview(pendingPhoto) : ''}</div>
           <div class="composer-foot">
+            <label class="btn btn-soft btn-sm photo-btn">${icon('camera', 16)} ${L('Photo', 'ફોટો')}<input type="file" name="photo" accept="image/*" hidden></label>
             <select name="category" aria-label="Category">${cats.slice(1).map((c) => `<option value="${c}">${esc(cat(c))}</option>`).join('')}</select>
             <button class="btn btn-primary btn-sm" type="submit">${icon('send', 16)} ${L('Post', 'પોસ્ટ કરો')}</button>
           </div>
@@ -687,13 +944,14 @@
           <div class="biz-tile" style="--h:${hue(b.category) }">${icon(BZ_IC[b.category] || 'store', 28)}
             ${b.featured ? `<span class="ribbon">${L('Featured', 'ફીચર્ડ')}</span>` : ''}</div>
           <div class="biz-body">
-            <h3>${esc(b.name)} ${b.premium ? `<span class="badge badge-prem">${icon('star', 11)} ${L('Premium', 'પ્રીમિયમ')}</span>` : ''}</h3>
+            <h3>${esc(b.name)} ${b.premium ? `<span class="badge badge-prem">${icon('star', 11)} ${L('Premium', 'પ્રીમિયમ')}</span>` : ''} ${b.pendingVerify ? `<span class="badge badge-wait">${L('Awaiting verification', 'ચકાસણી બાકી')}</span>` : ''}</h3>
             <p class="muted small">${esc(b.owner)} · ${icon('pin', 12)} ${esc(b.city)}</p>
             <p>${esc(b.desc)}</p>
             <div class="biz-foot"><strong>${esc(b.price)}</strong><span class="tag">${esc(cat(b.category))}</span></div>
             <div class="row-actions">
-              <button class="btn btn-primary btn-sm" data-action="enquiry" data-name="${esc(b.name)}">${icon('send', 16)} ${L('Enquire', 'પૂછપરછ')}</button>
+              <button class="btn btn-primary btn-sm" data-action="enquiry" data-name="${esc(b.name)}" data-to="${esc(b.ownerId || '')}" data-about="${esc(b.name)}">${icon('send', 16)} ${L('Enquire', 'પૂછપરછ')}</button>
               <button class="btn btn-soft btn-sm" data-action="share" data-title="${esc(b.name)}">${icon('share', 16)}</button>
+              ${b.remote && b.ownerId === myId() ? `<button class="btn btn-text btn-sm" data-action="delete-own" data-coll="bazaar" data-id="${esc(b.id)}">${icon('x', 14)} ${L('Delete', 'કાઢી નાખો')}</button>` : ''}
             </div>
           </div>
         </article>`).join('')}</div>` : empty('No businesses found.', 'કોઈ વ્યવસાય મળ્યો નથી.');
@@ -720,7 +978,9 @@
           <p class="muted small">${esc(r.by)} · ${esc(r.company)} · ${icon('pin', 12)} ${esc(r.city)}</p>
           <p>${esc(r.desc)}</p>
           <div class="kv"><span>${L('Quantity', 'જથ્થો')}: <b>${esc(r.qty)}</b></span><span>${L('Deadline', 'છેલ્લી તારીખ')}: <b>${esc(r.deadline)}</b></span><span>${L('Quotations', 'ક્વોટેશન')}: <b>${r.quotes}</b></span></div>
-          <div class="row-actions"><button class="btn btn-primary btn-sm" data-action="quote" data-id="${esc(r.id)}">${icon('rupee', 16)} ${L('Send quotation', 'ક્વોટેશન મોકલો')}</button></div>
+          <div class="row-actions">${r.remote && r.ownerId === myId() ? `<span class="muted small">${L('Your requirement — quotations arrive in Messages', 'તમારી જરૂરિયાત — ક્વોટેશન સંદેશાઓમાં આવશે')}</span>`
+            : `<button class="btn btn-sm ${r.quoted ? 'btn-soft' : 'btn-primary'}" data-action="quote" data-id="${esc(r.id)}">${r.quoted ? icon('check', 16) + ' ' + L('Quotation sent', 'ક્વોટેશન મોકલ્યું') : icon('rupee', 16) + ' ' + L('Send quotation', 'ક્વોટેશન મોકલો')}</button>`}
+            ${r.remote && r.ownerId === myId() ? `<button class="btn btn-text btn-sm" data-action="delete-own" data-coll="requirement" data-id="${esc(r.id)}">${icon('x', 14)} ${L('Delete', 'કાઢી નાખો')}</button>` : ''}</div>
         </article>`).join('')}</div>`;
     } else {
       const cats = ['All', 'Electrical', 'Mechanical', 'Fabrication', 'Chemicals', 'Safety', 'Logistics'];
@@ -732,15 +992,17 @@
               <div class="member-id"><strong>${esc(v.name)}</strong><span class="meta">${icon('pin', 13)} ${esc(v.city)} · ${esc(cat(v.category))}</span></div>
               ${verifiedBadge(v.verified)}</div>
             <p>${esc(v.products)}</p>
-            <div class="rating">${icon('star', 14)} ${v.rating.toFixed(1)}</div>
-            <div class="row-actions"><button class="btn btn-primary btn-sm" data-action="enquiry" data-name="${esc(v.name)}">${L('Request quote', 'ક્વોટ માંગો')}</button></div>
+            <div class="rating">${v.rating ? icon('star', 14) + ' ' + Number(v.rating).toFixed(1) : `<span class="tag">${L('New', 'નવું')}</span>`}</div>
+            <div class="row-actions"><button class="btn btn-primary btn-sm" data-action="enquiry" data-name="${esc(v.name)}" data-to="${esc(v.ownerId || '')}" data-about="${L('Quotation request', 'ક્વોટેશન વિનંતી')}">${L('Request quote', 'ક્વોટ માંગો')}</button>
+            ${v.remote && v.ownerId === myId() ? `<button class="btn btn-text btn-sm" data-action="delete-own" data-coll="vendor" data-id="${esc(v.id)}">${icon('x', 14)} ${L('Delete', 'કાઢી નાખો')}</button>` : ''}</div>
           </article>`).join('')}</div>` : empty('No vendors found.', 'કોઈ વેન્ડર મળ્યા નથી.');
       };
       body = `<div class="toolbar">${searchBox('ind.q', 'ven-list', ui.ind.q, L('Search pumps, cables, PPE, transport…', 'પંપ, કેબલ, PPE, ટ્રાન્સપોર્ટ શોધો…'))}</div>
         ${chips('ind.cat', 'ven-list', cats, ui.ind.cat)}${mount('ven-list', list)}`;
     }
     return pageHead('factory', 'Industry Connect', 'ઉદ્યોગ કનેક્ટ', 'Business requirement exchange — post needs, find suppliers, receive quotations.', 'બિઝનેસ જરૂરિયાત એક્સચેન્જ — જરૂરિયાત મૂકો, સપ્લાયર શોધો, ક્વોટેશન મેળવો.',
-      `<button class="btn btn-primary" data-action="add-requirement">${icon('plus', 18)} ${L('Post requirement', 'જરૂરિયાત મૂકો')}</button>`) + tabs + body;
+      `<button class="btn btn-primary" data-action="add-requirement">${icon('plus', 18)} ${L('Post requirement', 'જરૂરિયાત મૂકો')}</button>
+       <button class="btn btn-soft" data-action="add-vendor">${icon('factory', 18)} ${L('List as vendor', 'વેન્ડર તરીકે નોંધાવો')}</button>`) + tabs + body;
   };
 
   /* ---- careers */
@@ -759,15 +1021,17 @@
               <p class="muted small">${L('Posted by', 'પોસ્ટ કરનાર')} ${esc(j.postedBy)} · ${ago(j.ts)}</p></div>
             <span class="badge badge-cat cat-${esc(j.type)}">${esc(cat(j.type))}</span>
           </div>
-          <div class="row-actions"><button class="btn btn-primary btn-sm" data-action="apply" data-id="${esc(j.id)}">${j.type === 'Referral' ? L('Ask for referral', 'રેફરલ માંગો') : L('Apply', 'અરજી કરો')}</button>
-          <button class="btn btn-soft btn-sm" data-action="share" data-title="${esc(j.title)}">${icon('share', 16)}</button></div>
+          <div class="row-actions">${j.remote && j.ownerId === myId() ? `<span class="muted small">${L('Your job post — applications arrive in Messages', 'તમારી નોકરી — અરજીઓ સંદેશાઓમાં આવશે')}</span>`
+            : `<button class="btn btn-sm ${j.applied ? 'btn-soft' : 'btn-primary'}" data-action="apply" data-id="${esc(j.id)}">${j.applied ? icon('check', 16) + ' ' + L('Applied', 'અરજી કરી') : j.type === 'Referral' ? L('Ask for referral', 'રેફરલ માંગો') : L('Apply', 'અરજી કરો')}</button>`}
+          <button class="btn btn-soft btn-sm" data-action="share" data-title="${esc(j.title)}">${icon('share', 16)}</button>
+          ${j.remote && j.ownerId === myId() ? `<button class="btn btn-text btn-sm" data-action="delete-own" data-coll="job" data-id="${esc(j.id)}">${icon('x', 14)} ${L('Delete', 'કાઢી નાખો')}</button>` : ''}</div>
         </article>`).join('')}</div>` : empty('No jobs match.', 'કોઈ નોકરી મળી નથી.');
     };
     return pageHead('briefcase', 'Career & Jobs', 'કારકિર્દી અને નોકરી', 'Jobs, internships and referrals from within our community.', 'સમાજની અંદરથી નોકરી, ઇન્ટર્નશિપ અને રેફરલ.',
       `<button class="btn btn-primary" data-action="add-job">${icon('plus', 18)} ${L('Post a job', 'નોકરી મૂકો')}</button>`) +
       `<div class="toolbar">${searchBox('jobs.q', 'job-list', ui.jobs.q, L('Search role, company, skill, city…', 'પદ, કંપની, કૌશલ્ય, શહેર શોધો…'))}</div>
       ${chips('jobs.type', 'job-list', types, ui.jobs.type)}${mount('job-list', list)}
-      ${S.applications.length ? `<p class="muted small">${icon('check', 14)} ${L('You have applied to', 'તમે અરજી કરી છે')} ${S.applications.length} ${L('job(s) in this demo.', 'નોકરી(ઓ)માં.')}</p>` : ''}`;
+      ${S.applications.length ? `<p class="muted small">${icon('check', 14)} ${L('You have applied to', 'તમે અરજી કરી છે')} ${S.applications.length} ${L('job(s).', 'નોકરી(ઓ)માં.')}</p>` : ''}`;
   };
 
   /* ---- education */
@@ -817,7 +1081,13 @@
   /* ---- mentors */
   V.mentors = function () {
     const mine = S.bookings;
-    return pageHead('mentor', 'Book a Mentor', 'મેન્ટર બુક કરો', 'Request a 15- or 30-minute guidance session with experienced professionals.', 'અનુભવી વ્યાવસાયિકો સાથે 15 કે 30 મિનિટનું માર્ગદર્શન સત્ર બુક કરો.') +
+    const forMe = recList('booking').filter((r) => r.toId && r.toId === myId());
+    const amMentor = S.mentors.some((m) => m.remote && m.ownerId === myId());
+    return pageHead('mentor', 'Book a Mentor', 'મેન્ટર બુક કરો', 'Request a 15- or 30-minute guidance session with experienced professionals.', 'અનુભવી વ્યાવસાયિકો સાથે 15 કે 30 મિનિટનું માર્ગદર્શન સત્ર બુક કરો.',
+      `<button class="btn ${amMentor ? 'btn-soft' : 'btn-primary'}" data-action="become-mentor">${icon('mentor', 18)} ${amMentor ? L('Edit my mentor profile', 'મારી મેન્ટર પ્રોફાઇલ') : L('Become a mentor', 'મેન્ટર બનો')}</button>`) +
+      (forMe.length ? `<div class="card highlight"><h3 class="card-title">${icon('clock', 18)} ${L('Session requests for you', 'તમારા માટે સત્રની વિનંતીઓ')} <span class="count">${forMe.length}</span></h3>
+        <ul class="plain">${forMe.map((r) => `<li><b>${esc(r.data.name || r.ownerName)}</b> — ${esc(r.data.date)} · ${esc(r.data.slot)} · ${esc(r.data.mins)} ${L('min', 'મિનિટ')}<br><span class="muted small">${esc(r.data.q)}${r.data.phone ? ' · ' + icon('phone', 12) + ' ' + esc(r.data.phone) : ''}</span>
+          <button class="btn btn-text btn-sm" data-action="enquiry" data-name="${esc(r.data.name || r.ownerName)}" data-to="${esc(r.owner)}" data-about="${L('Mentor session', 'મેન્ટર સત્ર')} — ${esc(r.data.date)}">${icon('send', 14)} ${L('Reply', 'જવાબ')}</button></li>`).join('')}</ul></div>` : '') +
       (mine.length ? `<div class="card highlight"><h3 class="card-title">${icon('calendar', 18)} ${L('My bookings', 'મારા બુકિંગ')}</h3>
         <ul class="plain">${mine.map((b) => `<li><b>${esc(b.mentor)}</b> — ${esc(b.date)} · ${esc(b.slot)} · ${b.mins} ${L('min', 'મિનિટ')} <span class="badge badge-wait">${L('Requested', 'વિનંતી મોકલી')}</span></li>`).join('')}</ul></div>` : '') +
       `<div class="grid-cards">${S.mentors.map((m) => `
@@ -826,8 +1096,8 @@
             <div class="member-id"><a class="member-name" href="#/member/${esc(m.memberId)}">${esc(m.name)}</a><span class="muted">${esc(m.title)}</span>
             <span class="meta">${icon('pin', 13)} ${esc(m.city)}</span></div></div>
           <div class="tags">${m.topics.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
-          <div class="kv"><span class="rating">${icon('star', 14)} ${m.rating.toFixed(1)}</span><span>${m.sessions} ${L('sessions', 'સત્રો')}</span><span>${esc(m.langs)}</span></div>
-          <div class="row-actions">
+          <div class="kv">${m.rating ? `<span class="rating">${icon('star', 14)} ${Number(m.rating).toFixed(1)}</span><span>${m.sessions} ${L('sessions', 'સત્રો')}</span>` : `<span class="tag">${L('New mentor', 'નવા મેન્ટર')}</span>`}<span>${esc(m.langs || '')}</span></div>
+          <div class="row-actions">${m.remote && m.ownerId === myId() ? `<span class="muted small">${L('This is you', 'આ તમે છો')}</span>` : ''}
             <button class="btn btn-soft btn-sm" data-action="book" data-id="${esc(m.id)}" data-mins="15">${icon('clock', 16)} 15 ${L('min', 'મિનિટ')}</button>
             <button class="btn btn-primary btn-sm" data-action="book" data-id="${esc(m.id)}" data-mins="30">${icon('clock', 16)} 30 ${L('min', 'મિનિટ')}</button>
           </div>
@@ -874,7 +1144,8 @@
     </article>`;
   }
   V.events = function () {
-    return pageHead('calendar', 'Samaj Events', 'સમાજના કાર્યક્રમો', 'Events, invitations and registrations — no more missed messages in WhatsApp groups.', 'કાર્યક્રમો, આમંત્રણ અને નોંધણી — WhatsApp ગ્રુપમાં સંદેશ ચૂકી જવાની ચિંતા નહીં.') +
+    return pageHead('calendar', 'Samaj Events', 'સમાજના કાર્યક્રમો', 'Events, invitations and registrations — no more missed messages in WhatsApp groups.', 'કાર્યક્રમો, આમંત્રણ અને નોંધણી — WhatsApp ગ્રુપમાં સંદેશ ચૂકી જવાની ચિંતા નહીં.',
+      isAdmin() || !SYNC ? `<button class="btn btn-primary" data-action="add-event">${icon('plus', 18)} ${L('Add event', 'કાર્યક્રમ ઉમેરો')}</button>` : '') +
       `<div class="stack">${S.events.slice().sort((a, b) => a.date.localeCompare(b.date)).map((e) => eventCard(e)).join('')}</div>`;
   };
 
@@ -886,19 +1157,20 @@
       return r.length ? `<div class="donor-list">${r.map((m) => `
         <div class="donor">${avatar(m.name, 36)}<div><strong>${esc(m.name)}</strong><small class="muted">${esc(m.city)}</small></div>
           <span class="blood">${esc(m.blood)}</span>
-          <button class="btn btn-soft btn-sm" data-action="enquiry" data-name="${esc(m.name)}">${L('Request', 'વિનંતી')}</button></div>`).join('')}</div>`
+          <button class="btn btn-soft btn-sm" data-action="enquiry" data-name="${esc(m.name)}" data-to="${esc(m.remote ? String(m.id).replace(/^s_/, '') : '')}" data-about="${L('Blood donation request', 'રક્તદાન વિનંતી')} (${esc(m.blood)})">${L('Request', 'વિનંતી')}</button></div>`).join('')}</div>`
         : empty('No donors with this blood group in the sample data.', 'નમૂના ડેટામાં આ બ્લડ ગ્રુપના રક્તદાતા નથી.');
     };
-    return pageHead('heart', 'Helping Hands', 'સહાયનો હાથ', 'Verified social, medical and educational assistance — and a blood donor network.', 'ચકાસાયેલ સામાજિક, તબીબી અને શૈક્ષણિક સહાય — અને રક્તદાતા નેટવર્ક.') +
+    return pageHead('heart', 'Helping Hands', 'સહાયનો હાથ', 'Verified social, medical and educational assistance — and a blood donor network.', 'ચકાસાયેલ સામાજિક, તબીબી અને શૈક્ષણિક સહાય — અને રક્તદાતા નેટવર્ક.',
+      `<button class="btn btn-primary" data-action="ask-help">${icon('plus', 18)} ${L('Request support', 'સહાયની વિનંતી')}</button>`) +
       `<div class="section-head"><h2>${L('Support requests', 'સહાય વિનંતીઓ')}</h2></div>
       <div class="grid-cards">${S.helpRequests.map((h) => `
         <article class="card">
-          <div class="req-head"><span class="badge badge-cat">${esc(cat(h.type))}</span>${verifiedBadge(h.verified)}</div>
+          <div class="req-head"><span class="badge badge-cat">${esc(cat(h.type))}</span>${h.pendingVerify ? `<span class="badge badge-wait">${L('Awaiting verification', 'ચકાસણી બાકી')}</span>` : verifiedBadge(h.verified)}</div>
           <h3>${esc(h.title)}</h3>
           <p class="muted small">${icon('pin', 12)} ${esc(h.city)} · ${L('Need', 'જરૂર')}: <b>${esc(h.need)}</b></p>
           <div class="progress" role="progressbar" aria-valuenow="${h.raised}" aria-valuemin="0" aria-valuemax="100"><span style="width:${h.raised}%"></span></div>
-          <p class="small">${h.raised}% ${L('supported', 'સહાય મળી')}</p>
-          <button class="btn btn-primary btn-sm" data-action="contribute" data-title="${esc(h.title)}">${icon('heart', 16)} ${L('Support', 'સહાય કરો')}</button>
+          <p class="small">${h.raised}% ${L('supported', 'સહાય મળી')}${h.pledges ? ` · ${h.pledges} ${L('pledge(s)', 'સંકલ્પ')}` : ''}</p>
+          <button class="btn btn-primary btn-sm" data-action="contribute" data-id="${esc(h.id)}" data-to="${esc(h.ownerId || '')}" data-title="${esc(h.title)}">${icon('heart', 16)} ${L('Support', 'સહાય કરો')}</button>
         </article>`).join('')}</div>
       <div class="section-head"><h2>${icon('drop', 20)} ${L('Blood donor finder', 'રક્તદાતા શોધો')}</h2></div>
       ${chips('help.blood', 'donor-list', groups, ui.help.blood)}
@@ -1006,58 +1278,123 @@
 
   /* ---- Rana Matrimony (voluntary, privacy-first) */
   const MIN_AGE = { F: 18, M: 21 }; // legal minimum marriage age in India
+  const matPhoto = (p) => (p.remote ? (S.rec['matrimony:' + p.id] || {}).image : p.photo) || '';
+  const matMine = (p) => !!(S.myMat && p.id === S.myMat.id);
+  const matCanSee = (p) => matMine(p) || isAdmin() || p.photoVis === 'members' || !!S.matAccepted[p.id];
+  function matPic(p, cls) {
+    const src = matPhoto(p);
+    if (!src) return `<span class="${cls} mat-noimg" style="--h:${hue(p.name)}">${esc(initials(p.name))}</span>`;
+    const see = matCanSee(p);
+    return `<span class="${cls} ${see ? '' : 'locked'}"><img src="${esc(src)}" alt="${see ? L('Profile picture', 'પ્રોફાઇલ ચિત્ર') : ''}" loading="lazy">${see ? '' : `<span class="mat-lockchip">${icon('lock', 14)}</span>`}</span>`;
+  }
   function matCard(p) {
-    const sent = !!S.matInterest[p.id], short = !!S.matShort[p.id], mine = !!(S.myMat && S.myMat.id === p.id);
+    const sent = !!S.matInterest[p.id], short = !!S.matShort[p.id], mine = matMine(p);
     return `<article class="card mat">
-      <div class="member-top">
-        <span class="mat-photo" style="--h:${hue(p.name)}" title="${L('Photo hidden until interest is accepted', 'રસ સ્વીકારાય ત્યાં સુધી ફોટો છુપાયેલ')}">${icon('eyeoff', 22)}</span>
-        <div class="member-id">
-          <strong class="member-name">${esc(p.name)}${mine ? ` <span class="badge badge-cat">${L('Your profile', 'તમારી પ્રોફાઇલ')}</span>` : ''}</strong>
-          <span class="muted">${p.age} ${L('yrs', 'વર્ષ')} · ${esc(p.height)} · ${esc(p.profession)}</span>
-          <span class="meta">${icon('pin', 14)} ${esc(p.city)}, ${esc(p.country)}</span>
+      <a class="mat-link" href="#/matrimony/${esc(p.id)}" aria-label="${L('View profile of', 'પ્રોફાઇલ જુઓ:')} ${esc(p.name)}">
+        <div class="member-top">
+          ${matPic(p, 'mat-thumb')}
+          <div class="member-id">
+            <strong class="member-name">${esc(p.name)}${mine ? ` <span class="badge badge-cat">${L('Your profile', 'તમારી પ્રોફાઇલ')}</span>` : ''}</strong>
+            <span class="muted">${esc(p.age)} ${L('yrs', 'વર્ષ')} · ${esc(p.height)} · ${esc(p.profession)}</span>
+            <span class="meta">${icon('pin', 14)} ${esc(p.city)}, ${esc(p.country)}</span>
+          </div>
+          ${p.pendingVerify ? `<span class="badge badge-wait">${L('Awaiting verification', 'ચકાસણી બાકી')}</span>` : verifiedBadge(true)}
         </div>
-        ${verifiedBadge(p.verified)}
+        <div class="kv"><span>${icon('cap', 13)} ${esc(p.education)}</span>
+          <span>${icon('users', 13)} ${p.managedBy === 'Parent' ? L('Managed by parent', 'વાલી દ્વારા સંચાલિત') : L('Managed by self', 'સ્વયં સંચાલિત')}</span></div>
+        <p class="muted small mat-about">${esc(p.about)}</p>
+      </a>
+      <div class="row-actions">
+        <a class="btn btn-soft btn-sm" href="#/matrimony/${esc(p.id)}">${L('View full profile', 'પૂરી પ્રોફાઇલ જુઓ')}</a>
+        ${mine ? '' : `<button class="btn btn-sm ${sent ? 'btn-soft' : 'btn-primary'}" data-action="mat-interest" data-id="${esc(p.id)}">${sent ? icon('check', 16) + ' ' + (S.matAccepted[p.id] ? L('Accepted', 'સ્વીકાર્યું') : L('Interest sent', 'રસ મોકલ્યો')) : icon('heart', 16) + ' ' + L('Send interest', 'રસ દર્શાવો')}</button>
+        <button class="btn btn-text btn-sm" data-action="mat-short" data-id="${esc(p.id)}" aria-label="${L('Shortlist', 'શોર્ટલિસ્ટ')}">${icon('bookmark', 16)} ${short ? L('Shortlisted', 'શોર્ટલિસ્ટ કર્યું') : L('Shortlist', 'શોર્ટલિસ્ટ')}</button>`}
       </div>
-      <div class="kv"><span>${icon('cap', 13)} ${esc(p.education)}</span>
-        <span>${icon('users', 13)} ${p.managedBy === 'Parent' ? L('Managed by parent', 'વાલી દ્વારા સંચાલિત') : L('Managed by self', 'સ્વયં સંચાલિત')}</span></div>
-      <p class="muted small mat-about">${esc(p.about)}</p>
-      <p class="mat-lock">${icon('lock', 13)} ${L('Photo and contact shared only after interest is accepted', 'રસ સ્વીકારાય પછી જ ફોટો અને સંપર્ક શેર થશે')}</p>
-      ${mine ? '' : `<div class="row-actions">
-        <button class="btn btn-sm ${sent ? 'btn-soft' : 'btn-primary'}" data-action="mat-interest" data-id="${esc(p.id)}">${sent ? icon('check', 16) + ' ' + L('Interest sent', 'રસ મોકલ્યો') : icon('heart', 16) + ' ' + L('Send interest', 'રસ દર્શાવો')}</button>
-        <button class="btn btn-soft btn-sm" data-action="mat-short" data-id="${esc(p.id)}">${icon('bookmark', 16)} ${short ? L('Shortlisted', 'શોર્ટલિસ્ટ કર્યું') : L('Shortlist', 'શોર્ટલિસ્ટ')}</button>
-      </div>`}
     </article>`;
   }
-  V.matrimony = function () {
+  function matReceived() {
+    if (!S.myMat) return '';
+    const got = recList('matint').filter((r) => r.toId === myId());
+    if (!got.length) return `<div class="card"><h3 class="card-title">${icon('heart', 18)} ${L('Interests received', 'મળેલા રસ')}</h3><p class="muted small">${L('No interests yet. Families who like your profile will appear here.', 'હજુ કોઈ રસ નથી. તમારી પ્રોફાઇલ પસંદ કરનાર પરિવારો અહીં દેખાશે.')}</p></div>`;
+    return `<div class="card highlight"><h3 class="card-title">${icon('heart', 18)} ${L('Interests received', 'મળેલા રસ')} <span class="count">${got.length}</span></h3>
+      <ul class="queue">${got.map((r) => {
+        const acc = recList('matacc').some((x) => x.owner === myId() && x.toId === r.owner);
+        return `<li>${avatar(r.data.name || r.ownerName, 36)}<div><strong>${esc(r.data.name || r.ownerName)}</strong><small class="muted">${ago(tsOf(r))}</small></div>
+          <div class="queue-act">${acc ? `<span class="badge badge-ok">${icon('check', 12)} ${L('Accepted', 'સ્વીકાર્યું')}</span>
+            <button class="btn btn-soft btn-sm" data-action="enquiry" data-name="${esc(r.data.name || r.ownerName)}" data-to="${esc(r.owner)}" data-about="${L('Matrimony', 'મેટ્રિમોની')}">${icon('send', 14)}</button>`
+            : `<button class="btn btn-primary btn-sm" data-action="mat-accept" data-from="${esc(r.owner)}">${L('Accept', 'સ્વીકારો')}</button>`}</div></li>`;
+      }).join('')}</ul></div>`;
+  }
+  function matDetail(id) {
+    const p = S.matrimony.find((x) => x.id === id);
+    if (!p) return `${homeBtn()}` + empty('Profile not found.', 'પ્રોફાઇલ મળી નથી.');
+    const mine = matMine(p), sent = !!S.matInterest[p.id], acc = !!S.matAccepted[p.id];
+    const sect = (ic, en, gu, rows) => `<section class="card mat-sect"><h3 class="card-title">${icon(ic, 18)} ${L(en, gu)}</h3>
+      <dl class="details">${rows.filter((r) => r[2]).map((r) => `<div><dt>${L(r[0], r[1])}</dt><dd>${esc(r[2])}</dd></div>`).join('')}</dl></section>`;
+    const para = (ic, en, gu, txt) => txt ? `<section class="card mat-sect"><h3 class="card-title">${icon(ic, 18)} ${L(en, gu)}</h3><p>${esc(txt)}</p></section>` : '';
+    const see = matCanSee(p);
+    return `<div class="back-row">${homeBtn()}<a class="back" href="#/matrimony">← ${L('All profiles', 'બધી પ્રોફાઇલ')}</a></div>
+      <div class="mat-detail">
+        <aside class="mat-side">
+          <div class="mat-big ${see || !matPhoto(p) ? '' : 'locked'}">
+            ${matPhoto(p) ? `<img src="${esc(matPhoto(p))}" alt="${see ? L('Profile picture of', 'પ્રોફાઇલ ચિત્ર:') + ' ' + esc(p.name) : ''}">` : `<span class="mat-noimg big" style="--h:${hue(p.name)}">${esc(initials(p.name))}</span>`}
+            ${see || !matPhoto(p) ? '' : `<div class="mat-big-lock">${icon('lock', 22)}<p>${L('Photo is shared after the family accepts your interest', 'પરિવાર તમારો રસ સ્વીકારે પછી ફોટો દેખાશે')}</p></div>`}
+          </div>
+          ${mine ? `<button class="btn btn-primary" data-action="mat-create">${icon('plus', 18)} ${L('Edit my profile', 'મારી પ્રોફાઇલ સુધારો')}</button>`
+            : `<button class="btn ${sent ? 'btn-soft' : 'btn-primary'}" data-action="mat-interest" data-id="${esc(p.id)}">${sent ? icon('check', 18) + ' ' + (acc ? L('Interest accepted', 'રસ સ્વીકાર્યો') : L('Interest sent — tap to withdraw', 'રસ મોકલ્યો — પાછો ખેંચવા દબાવો')) : icon('heart', 18) + ' ' + L('Send interest', 'રસ દર્શાવો')}</button>
+               <button class="btn btn-soft" data-action="mat-short" data-id="${esc(p.id)}">${icon('bookmark', 18)} ${S.matShort[p.id] ? L('Shortlisted', 'શોર્ટલિસ્ટ કર્યું') : L('Shortlist', 'શોર્ટલિસ્ટ')}</button>`}
+        </aside>
+        <div class="mat-main">
+          <section class="card mat-headcard">
+            <h1>${esc(p.name)} ${p.pendingVerify ? `<span class="badge badge-wait">${L('Awaiting verification', 'ચકાસણી બાકી')}</span>` : verifiedBadge(true)}</h1>
+            <p class="muted">${esc(p.age)} ${L('yrs', 'વર્ષ')} · ${esc(p.height)} · ${esc(p.profession)} · ${esc(p.city)}, ${esc(p.country)}</p>
+            <div class="tags"><span class="tag">${icon('users', 12)} ${p.managedBy === 'Parent' ? L('Managed by parent', 'વાલી દ્વારા સંચાલિત') : L('Managed by self', 'સ્વયં સંચાલિત')}</span>
+              ${p.diet ? `<span class="tag">${esc(p.diet)}</span>` : ''}${p.hobbies ? `<span class="tag">${esc(p.hobbies)}</span>` : ''}</div>
+          </section>
+          ${para('feed', 'About', 'પરિચય', p.about)}
+          ${sect('idcard', 'Basic details', 'મૂળભૂત વિગતો', [['Age', 'ઉંમર', p.age + ' ' + L('years', 'વર્ષ')], ['Height', 'ઊંચાઈ', p.height], ['Marital status', 'વૈવાહિક સ્થિતિ', p.maritalStatus ? L(p.maritalStatus, 'અપરિણીત') : ''], ['Native place', 'વતન', p.native], ['Lives in', 'રહેઠાણ', p.city + ', ' + p.country]])}
+          ${sect('cap', 'Education & career', 'શિક્ષણ અને કારકિર્દી', [['Education', 'શિક્ષણ', p.education], ['Profession', 'વ્યવસાય', p.profession]])}
+          ${sect('home', 'Family', 'પરિવાર', [['Family type', 'કુટુંબનો પ્રકાર', p.familyType ? L(p.familyType, p.familyType === 'Joint' ? 'સંયુક્ત' : 'વિભક્ત') : ''], ['Family details', 'કુટુંબની વિગતો', p.familyDetails]])}
+          ${para('heart', 'Partner expectations', 'જીવનસાથી પાસે અપેક્ષા', p.expectations)}
+          <section class="card mat-sect"><h3 class="card-title">${icon('phone', 18)} ${L('Contact', 'સંપર્ક')}</h3>
+            ${mine || acc || isAdmin() ? `<p>${esc(p.contact || L('Shared by the family', 'પરિવાર દ્વારા શેર'))}</p>`
+              : `<p class="muted">${icon('lock', 14)} ${L('Contact details are shared only after the family accepts your interest.', 'પરિવાર તમારો રસ સ્વીકારે પછી જ સંપર્ક વિગતો મળશે.')}</p>`}</section>
+          ${mine ? matReceived() : ''}
+        </div>
+      </div>`;
+  }
+  V.matrimony = function (id) {
+    if (id) return matDetail(id);
     const ages = ['All', '18–25', '26–30', '31+'];
     const cities = ['All'].concat([...new Set(S.matrimony.map((p) => p.city))].sort());
     const inAge = (a, r) => r === 'All' || (r === '18–25' ? a <= 25 : r === '26–30' ? a >= 26 && a <= 30 : a >= 31);
     const list = () => {
       const f = ui.mat, g = f.seek === 'Bride' ? 'F' : 'M';
-      const r = S.matrimony.filter((p) => p.gender === g && inAge(p.age, f.age) && (f.city === 'All' || p.city === f.city) &&
-        match(f.q, p.education, p.profession, p.city, p.country, p.about));
+      const r = S.matrimony.filter((p) => p.gender === g && inAge(Number(p.age), f.age) && (f.city === 'All' || p.city === f.city) &&
+        match(f.q, p.education, p.profession, p.city, p.country, p.about, p.native));
       return `<p class="result-count">${r.length} ${L('profiles', 'પ્રોફાઇલ')}</p>` +
         (r.length ? `<div class="grid-cards">${r.map(matCard).join('')}</div>` : empty('No profiles match these filters.', 'આ ફિલ્ટર મુજબ કોઈ પ્રોફાઇલ નથી.'));
     };
     const shortN = Object.keys(S.matShort).length, sentN = Object.keys(S.matInterest).length;
     return pageHead('rings', 'Rana Matrimony', 'રાણા મેટ્રિમોની', 'Voluntary matrimonial registration within our community — verified, private and family-friendly.', 'સમાજની અંદર સ્વૈચ્છિક વૈવાહિક નોંધણી — ચકાસાયેલ, ખાનગી અને પરિવાર માટે અનુકૂળ.',
-      `<button class="btn btn-primary" data-action="mat-create">${icon('plus', 18)} ${S.myMat ? L('Edit my profile', 'મારી પ્રોફાઇલ સુધારો') : L('Create profile', 'પ્રોફાઇલ બનાવો')}</button>`) +
+      S.myMat ? `<a class="btn btn-soft" href="#/matrimony/${esc(S.myMat.id)}">${icon('idcard', 18)} ${L('My profile', 'મારી પ્રોફાઇલ')}</a>`
+        : `<button class="btn btn-primary" data-action="mat-create">${icon('plus', 18)} ${L('Create profile', 'પ્રોફાઇલ બનાવો')}</button>`) +
       `<div class="mat-trust">
         <span>${icon('shield', 16)} ${L('Every profile verified by the Samaj', 'દરેક પ્રોફાઇલ સમાજ દ્વારા ચકાસાયેલ')}</span>
-        <span>${icon('eyeoff', 16)} ${L('No public photos', 'જાહેર ફોટો નહીં')}</span>
-        <span>${icon('users', 16)} ${L('Parents can manage profiles', 'વાલી પ્રોફાઇલ સંભાળી શકે')}</span>
         <span>${icon('lock', 16)} ${L('Visible only to verified members', 'ફક્ત ચકાસાયેલ સભ્યોને દેખાય')}</span>
+        <span>${icon('eyeoff', 16)} ${L('Families choose who sees photos', 'ફોટો કોણ જુએ તે પરિવાર નક્કી કરે')}</span>
+        <span>${icon('users', 16)} ${L('Parents can manage profiles', 'વાલી પ્રોફાઇલ સંભાળી શકે')}</span>
       </div>
-      <div class="tabs">${['Bride', 'Groom'].map((s) => `<button class="tab ${ui.mat.seek === s ? 'active' : ''}" data-action="tab" data-bind="mat.seek" data-val="${s}">${s === 'Bride' ? L('Looking for a bride', 'કન્યા શોધો') : L('Looking for a groom', 'વર શોધો')}</button>`).join('')}</div>
+      ${S.myMat ? matReceived() : ''}
+      <div class="tabs">${['Bride', 'Groom'].map((x) => `<button class="tab ${ui.mat.seek === x ? 'active' : ''}" data-action="tab" data-bind="mat.seek" data-val="${x}">${x === 'Bride' ? L('Looking for a bride', 'કન્યા શોધો') : L('Looking for a groom', 'વર શોધો')}</button>`).join('')}</div>
       <div class="toolbar">
-        ${searchBox('mat.q', 'mat-list', ui.mat.q, L('Search education, profession, city…', 'શિક્ષણ, વ્યવસાય, શહેર શોધો…'))}
+        ${searchBox('mat.q', 'mat-list', ui.mat.q, L('Search education, profession, city, native place…', 'શિક્ષણ, વ્યવસાય, શહેર, વતન શોધો…'))}
         <label class="select-field">${icon('pin', 16)}<select data-bind="mat.city" data-list="mat-list" aria-label="City">${cities.map((c) => `<option value="${esc(c)}" ${c === ui.mat.city ? 'selected' : ''}>${c === 'All' ? L('All cities', 'બધા શહેરો') : esc(c)}</option>`).join('')}</select></label>
       </div>
       <p class="chips-label">${L('Age', 'ઉંમર')}</p>
       ${chips('mat.age', 'mat-list', ages, ui.mat.age)}
       ${shortN || sentN ? `<p class="muted small">${icon('bookmark', 14)} ${shortN} ${L('shortlisted', 'શોર્ટલિસ્ટ')} · ${icon('heart', 14)} ${sentN} ${L('interests sent', 'રસ મોકલ્યા')}</p>` : ''}
       ${mount('mat-list', list)}
-      <p class="privacy-note">${icon('shield', 14)} ${L('Registration is completely voluntary. Minimum age as per Indian law: 18 for women, 21 for men. Report any misuse to the Samaj admin. Sample profiles are fictional.', 'નોંધણી સંપૂર્ણપણે સ્વૈચ્છિક છે. ભારતીય કાયદા મુજબ ઓછામાં ઓછી ઉંમર: યુવતી 18, યુવક 21. કોઈ દુરુપયોગ જણાય તો સમાજ એડમિનને જાણ કરો. નમૂનાની પ્રોફાઇલ કાલ્પનિક છે.')}</p>`;
+      <p class="privacy-note">${icon('shield', 14)} ${L('Registration is completely voluntary. Minimum age as per Indian law: 18 for women, 21 for men. Report any misuse to the Samaj admin. Sample profiles and their illustrated portraits are fictional.', 'નોંધણી સંપૂર્ણપણે સ્વૈચ્છિક છે. ભારતીય કાયદા મુજબ ઓછામાં ઓછી ઉંમર: યુવતી 18, યુવક 21. કોઈ દુરુપયોગ જણાય તો સમાજ એડમિનને જાણ કરો. નમૂનાની પ્રોફાઇલ અને તેના ચિત્રો કાલ્પનિક છે.')}</p>`;
   };
 
   /* ---- Rana News */
@@ -1078,7 +1415,7 @@
         </article>`).join('')}</div>` : empty('No announcements here yet.', 'અહીં હજુ કોઈ જાહેરાત નથી.');
     };
     return pageHead('news', 'Rana News', 'રાણા સમાચાર', 'Official notices, committee updates and community announcements in one place.', 'સત્તાવાર સૂચનાઓ, સમિતિના સમાચાર અને સમાજની જાહેરાતો એક જ સ્થળે.',
-      `<button class="btn btn-primary" data-action="add-news">${icon('plus', 18)} ${L('Post announcement', 'જાહેરાત મૂકો')}</button>`) +
+      isAdmin() || !SYNC ? `<button class="btn btn-primary" data-action="add-news">${icon('plus', 18)} ${L('Post announcement', 'જાહેરાત મૂકો')}</button>` : '') +
       chips('news.cat', 'news-list', cats, ui.news.cat) + mount('news-list', list) +
       `<p class="privacy-note">${icon('shield', 14)} ${L('In the production version only committee members and admins can post announcements.', 'પ્રોડક્શન વર્ઝનમાં ફક્ત સમિતિ સભ્યો અને એડમિન જ જાહેરાત મૂકી શકશે.')}</p>`;
   };
@@ -1099,7 +1436,8 @@
           <div class="tags">${s.needs.map((n) => `<span class="tag tag-need">${esc(n)}</span>`).join('')}</div>
           <div class="row-actions">
             <button class="btn btn-sm ${on ? 'btn-soft' : 'btn-primary'}" data-action="idea-interest" data-id="${esc(s.id)}">${on ? icon('check', 16) + ' ' + L('Interested', 'રસ દર્શાવ્યો') : icon('thumb', 16) + ' ' + L("I'm interested", 'મને રસ છે')} · ${s.interested}</button>
-            <button class="btn btn-soft btn-sm" data-action="enquiry" data-name="${esc(s.founder)}">${icon('send', 16)} ${L('Message founder', 'સ્થાપકને સંદેશ')}</button>
+            ${s.remote && s.ownerId === myId() ? '' : `<button class="btn btn-soft btn-sm" data-action="enquiry" data-name="${esc(s.founder)}" data-to="${esc(s.ownerId || '')}" data-about="${esc(s.name)}">${icon('send', 16)} ${L('Message founder', 'સ્થાપકને સંદેશ')}</button>`}
+            ${s.remote && s.ownerId === myId() ? `<button class="btn btn-text btn-sm" data-action="delete-own" data-coll="idea" data-id="${esc(s.id)}">${icon('x', 14)} ${L('Delete', 'કાઢી નાખો')}</button>` : ''}
           </div>
         </article>`;
       }).join('')}</div>` : empty('No ideas at this stage yet.', 'આ તબક્કામાં હજુ કોઈ વિચાર નથી.');
@@ -1125,10 +1463,13 @@
             <span class="meta">${icon('pin', 13)} ${esc(d.clinic)}, ${esc(d.city)}</span></div></div>
           <div class="kv"><span>${icon('clock', 13)} ${esc(d.timing)}</span></div>
           ${d.offer ? `<p class="offer">${icon('star', 13)} ${esc(d.offer)}</p>` : ''}
-          <div class="row-actions"><button class="btn btn-primary btn-sm" data-action="enquiry" data-name="${esc(d.name)}">${icon('calendar', 16)} ${L('Request appointment', 'એપોઇન્ટમેન્ટ માંગો')}</button></div>
+          <div class="row-actions">${d.pendingVerify ? `<span class="badge badge-wait">${L('Awaiting verification', 'ચકાસણી બાકી')}</span>` : ''}
+            <button class="btn btn-primary btn-sm" data-action="enquiry" data-name="${esc(d.name)}" data-to="${esc(d.ownerId || '')}" data-about="${L('Appointment request', 'એપોઇન્ટમેન્ટ વિનંતી')}">${icon('calendar', 16)} ${L('Request appointment', 'એપોઇન્ટમેન્ટ માંગો')}</button>
+            ${d.remote && d.ownerId === myId() ? `<button class="btn btn-text btn-sm" data-action="delete-own" data-coll="doctor" data-id="${esc(d.id)}">${icon('x', 14)} ${L('Delete', 'કાઢી નાખો')}</button>` : ''}</div>
         </article>`).join('')}</div>` : empty('No doctors found.', 'કોઈ ડોક્ટર મળ્યા નથી.');
     };
-    return pageHead('medical', 'Health Connect', 'હેલ્થ કનેક્ટ', 'Doctors from our community, health camps and emergency help.', 'સમાજના ડોક્ટરો, આરોગ્ય શિબિરો અને ઇમરજન્સી મદદ.') +
+    return pageHead('medical', 'Health Connect', 'હેલ્થ કનેક્ટ', 'Doctors from our community, health camps and emergency help.', 'સમાજના ડોક્ટરો, આરોગ્ય શિબિરો અને ઇમરજન્સી મદદ.',
+      `<button class="btn btn-soft" data-action="add-clinic">${icon('plus', 18)} ${L('List your clinic', 'તમારું ક્લિનિક ઉમેરો')}</button>`) +
       `<div class="emergency">
         <a class="em" href="tel:112"><strong>112</strong><span>${L('National emergency', 'રાષ્ટ્રીય ઇમરજન્સી')}</span></a>
         <a class="em" href="tel:108"><strong>108</strong><span>${L('Ambulance', 'એમ્બ્યુલન્સ')}</span></a>
@@ -1150,6 +1491,44 @@
       <p class="privacy-note">${icon('shield', 14)} ${L('Sample doctors and clinics are fictional. In an emergency, always call 112 or 108 first.', 'નમૂનાના ડોક્ટરો અને ક્લિનિક કાલ્પનિક છે. ઇમરજન્સીમાં હંમેશા પહેલા 112 કે 108 પર ફોન કરો.')}</p>`;
   };
 
+  /* ---- messages inbox */
+  const unreadCount = () => {
+    if (!(isMember() || isAdmin())) return 0;
+    const since = S.readMsgs || '';
+    return ['msg', 'application', 'booking', 'pledge'].reduce((n, c) => n + recList(c).filter((r) => r.toId === myId() && r.createdAt > since).length, 0);
+  };
+  V.messages = function () {
+    const me = myId();
+    const received = recList('msg').filter((r) => r.toId === me);
+    const sent = recList('msg').filter((r) => r.owner === me);
+    const apps = recList('application').filter((r) => r.toId === me);
+    const pledges = recList('pledge').filter((r) => r.toId === me);
+    const lastRead = S.readMsgs || '';
+    S.readMsgs = new Date().toISOString(); save();
+    after.push(() => renderChrome(currentRoute));
+    const item = (r, inbox) => `<article class="card msg-card ${inbox && r.createdAt > lastRead ? 'unread' : ''}">
+      <header class="post-head">${avatar(inbox ? (r.data.name || r.ownerName) : (r.data.toName || '?'), 40)}
+        <div><strong>${inbox ? esc(r.data.name || r.ownerName) : L('To', 'પ્રતિ') + ' ' + esc(r.data.toName || '')}</strong>
+        <small class="muted">${ago(tsOf(r))}${r.data.about ? ' · ' + esc(r.data.about) : ''}</small></div></header>
+      <p class="msg-text">${esc(r.data.text)}</p>
+      ${inbox && r.data.phone ? `<p class="muted small">${icon('phone', 13)} ${esc(r.data.phone)}</p>` : ''}
+      ${inbox ? `<div class="row-actions"><button class="btn btn-soft btn-sm" data-action="enquiry" data-name="${esc(r.data.name || r.ownerName)}" data-to="${esc(r.owner)}" data-about="${esc(r.data.about ? 'Re: ' + r.data.about : '')}">${icon('send', 14)} ${L('Reply', 'જવાબ')}</button></div>` : ''}
+    </article>`;
+    const appItem = (r) => `<article class="card msg-card"><header class="post-head">${avatar(r.data.name || r.ownerName, 40)}
+        <div><strong>${esc(r.data.name || r.ownerName)}</strong><small class="muted">${L('Applied for', 'અરજી કરી:')} ${esc(r.data.job)} · ${ago(tsOf(r))}</small></div></header>
+      <p class="msg-text">${esc(r.data.note)}</p>
+      <p class="muted small">${icon('phone', 13)} ${esc(r.data.phone)}${r.data.resume ? ` · <a href="${esc(r.data.resume)}" target="_blank" rel="noopener">${L('Resume', 'રિઝ્યુમ')}</a>` : ''}</p></article>`;
+    return pageHead('feed', 'Messages', 'સંદેશાઓ', 'Enquiries, replies, job applications and pledges sent to you by other members.', 'બીજા સભ્યોએ તમને મોકલેલી પૂછપરછ, જવાબ, નોકરીની અરજીઓ અને સંકલ્પ.') +
+      (SYNC && !(isMember() || isAdmin()) ? empty('Log in to see your messages.', 'સંદેશા જોવા લોગિન કરો.') : '') +
+      `<div class="section-head"><h2>${L('Inbox', 'આવેલા સંદેશા')} <span class="count">${received.length}</span></h2></div>
+      ${received.length ? `<div class="stack">${received.map((r) => item(r, true)).join('')}</div>` : `<p class="muted">${L('No messages yet. When members reply to your posts, listings or jobs, they appear here.', 'હજુ કોઈ સંદેશ નથી. સભ્યો તમારી પોસ્ટ, લિસ્ટિંગ કે નોકરીનો જવાબ આપે ત્યારે અહીં દેખાશે.')}</p>`}
+      ${apps.length ? `<div class="section-head section-gap"><h2>${L('Job applications', 'નોકરીની અરજીઓ')} <span class="count">${apps.length}</span></h2></div><div class="stack">${apps.map(appItem).join('')}</div>` : ''}
+      ${pledges.length ? `<div class="section-head section-gap"><h2>${L('Support pledges', 'સહાયના સંકલ્પ')} <span class="count">${pledges.length}</span></h2></div>
+        <ul class="plain">${pledges.map((r) => `<li><b>${esc(r.data.name)}</b> — ₹${esc(r.data.amount)} · ${icon('phone', 12)} ${esc(r.data.phone)}</li>`).join('')}</ul>` : ''}
+      <div class="section-head section-gap"><h2>${L('Sent', 'મોકલેલા')} <span class="count">${sent.length}</span></h2></div>
+      ${sent.length ? `<div class="stack">${sent.map((r) => item(r, false)).join('')}</div>` : `<p class="muted">${L('Nothing sent yet.', 'હજુ કંઈ મોકલ્યું નથી.')}</p>`}`;
+  };
+
   /* ---- admin */
   V.admin = function () {
     const kpis = [
@@ -1167,7 +1546,7 @@
       ['Event sponsorship', 'કાર્યક્રમ સ્પોન્સરશિપ', 'Customised', 'જરૂરિયાત મુજબ'], ['Community donations', 'સામાજિક દાન', 'Voluntary', 'સ્વૈચ્છિક']
     ];
     const joins = SYNC ? [] : S.pending.filter((p) => p.type === 'Member');
-    if (SYNC) after.push(loadRemoteJoins);
+    if (SYNC) { after.push(loadRemoteJoins); after.push(loadAdminMembers); after.push(loadPendingRecords); }
     const others = S.pending.filter((p) => p.type !== 'Member');
     const queue = (arr) => `<ul class="queue">${arr.map((p) => `
             <li>${avatar(p.name, 36)}<div><strong>${esc(p.name)}</strong><small class="muted">${esc(cat(p.type))} · ${esc(p.detail)} · ${ago(p.ts)}</small></div>
@@ -1181,11 +1560,17 @@
         <p class="muted small">${L('Check that each person belongs to the Rana Samaj before approving. Only approved members can open the app.', 'મંજૂરી આપતા પહેલાં ખાતરી કરો કે વ્યક્તિ રાણા સમાજની છે. ફક્ત મંજૂર સભ્યો જ એપ ખોલી શકે છે.')}</p>
         ${SYNC ? '<div id="remote-joins"></div>' : joins.length ? queue(joins) : `<p class="muted">${L('No join requests waiting.', 'કોઈ જોડાણ વિનંતી બાકી નથી.')}</p>`}
       </section>
+      ${SYNC ? `<section class="card admin-members">
+        <h3 class="card-title">${icon('key', 18)} ${L('Members & PIN reset', 'સભ્યો અને PIN રીસેટ')}</h3>
+        <p class="muted small">${L('If a member forgets their PIN, reset it here and tell them the temporary PIN privately.', 'કોઈ સભ્ય PIN ભૂલી જાય તો અહીં રીસેટ કરો અને કામચલાઉ PIN ખાનગી રીતે જણાવો.')}</p>
+        <div id="admin-members"><p class="muted small">${L('Loading…', 'લોડ થઈ રહ્યું છે…')}</p></div>
+      </section>` : ''}
       <div class="kpis">${kpis.map((k) => `<div class="kpi"><span class="module-ic">${icon(k[0], 18)}</span><strong>${k[1]}</strong><small>${L(k[2], k[3])}</small></div>`).join('')}</div>
       <div class="two-col">
         <section class="card">
-          <h3 class="card-title">${icon('shield', 18)} ${L('Other verifications', 'અન્ય ચકાસણીઓ')} <span class="count">${others.length}</span></h3>
-          ${others.length ? queue(others) : `<p class="muted">${L('All caught up. Nothing pending.', 'બધું પૂર્ણ. કંઈ બાકી નથી.')}</p>`}
+          <h3 class="card-title">${icon('shield', 18)} ${L('Listings to verify', 'ચકાસવાની યાદીઓ')} ${SYNC ? '<span class="count" id="verify-count">…</span>' : `<span class="count">${others.length}</span>`}</h3>
+          ${SYNC ? `<p class="muted small">${L('Businesses, vendors, clinics, help requests and matrimony profiles appear to members only after you approve them.', 'વ્યવસાય, વેન્ડર, ક્લિનિક, સહાય વિનંતી અને મેટ્રિમોની પ્રોફાઇલ તમે મંજૂર કરો પછી જ સભ્યોને દેખાય છે.')}</p><div id="remote-verify"><p class="muted small">${L('Loading…', 'લોડ થઈ રહ્યું છે…')}</p></div>`
+            : others.length ? queue(others) : `<p class="muted">${L('All caught up. Nothing pending.', 'બધું પૂર્ણ. કંઈ બાકી નથી.')}</p>`}
         </section>
         <section class="card">
           <h3 class="card-title">${icon('chart', 18)} ${L('Members by city', 'શહેર મુજબ સભ્યો')}</h3>
@@ -1256,27 +1641,40 @@
       refresh(el.dataset.list);
     },
     tab(el) { setBind(el.dataset.bind, el.dataset.val); route(true); },
-    connect(el) { toast(L(`Connection request sent to ${esc(el.dataset.name)}`, `${esc(el.dataset.name)} ને જોડાણ વિનંતી મોકલી`)); },
+    connect(el) { A.enquiry(el, null, L('Namaste! I would like to connect with you on Rana Connect.', 'નમસ્તે! હું રાણા કનેક્ટ પર તમારી સાથે જોડાવા માગું છું.')); },
     share(el) {
       const data = { title: el.dataset.title || 'Rana Connect', text: (el.dataset.title || '') + ' — Rana Connect', url: location.href };
       if (navigator.share) { navigator.share(data).catch(() => { }); return; }
       try { navigator.clipboard.writeText(location.href).then(() => toast(L('Link copied', 'લિંક કૉપી થઈ'))).catch(() => toast(L('Copy the link from the address bar', 'સરનામાં બારમાંથી લિંક કૉપી કરો'))); }
       catch (e) { toast(L('Link copied', 'લિંક કૉપી થઈ')); }
     },
-    enquiry(el) {
-      openModal(L('Send enquiry', 'પૂછપરછ મોકલો') + ' — ' + el.dataset.name,
-        `<form class="form" data-form="enquiry" data-to="${esc(el.dataset.name)}">${contactFields()}
-          <label>${L('Message', 'સંદેશ')}<textarea name="msg" rows="3" required placeholder="${L('Hello, I am interested…', 'નમસ્તે, મને રસ છે…')}"></textarea></label>
+    enquiry(el, e, preset) {
+      const to = el.dataset.to || '', about = el.dataset.about || '';
+      if (to && to === myId()) { toast(L('This is your own listing', 'આ તમારી પોતાની યાદી છે')); return; }
+      openModal(L('Send a message', 'સંદેશ મોકલો') + ' — ' + el.dataset.name,
+        `<form class="form" data-form="enquiry" data-to="${esc(to)}" data-name="${esc(el.dataset.name)}" data-about="${esc(about)}">
+          ${about ? `<p class="muted small">${icon('feed', 13)} ${esc(about)}</p>` : ''}${contactFields()}
+          <label>${L('Message', 'સંદેશ')}<textarea name="msg" rows="3" required placeholder="${L('Hello, I am interested…', 'નમસ્તે, મને રસ છે…')}">${esc(preset || '')}</textarea></label>
           ${submitRow('Send', 'મોકલો')}</form>`);
     },
-    helpful(el) {
+    async helpful(el) {
       const p = S.posts.find((x) => x.id === el.dataset.id); if (!p) return;
-      p.liked = !p.liked; p.helpful += p.liked ? 1 : -1; save(); refresh('feed-list'); refreshAny();
+      await toggle('like', p.id, {}, { toId: p.ownerId || '' }); refresh('feed-list'); refreshAny();
     },
     'save-post'(el) {
-      const p = S.posts.find((x) => x.id === el.dataset.id); if (!p) return;
-      p.saved = !p.saved; save(); refresh('feed-list'); refresh('saved-list'); refreshAny();
-      toast(p.saved ? L('Saved to your list', 'તમારી યાદીમાં સાચવ્યું') : L('Removed from saved', 'સાચવેલામાંથી દૂર કર્યું'));
+      const id = el.dataset.id;
+      if (S.savedPosts[id]) delete S.savedPosts[id]; else S.savedPosts[id] = 1;
+      rebuild(); save(); refresh('feed-list'); refresh('saved-list'); refreshAny();
+      toast(S.savedPosts[id] ? L('Saved to your list', 'તમારી યાદીમાં સાચવ્યું') : L('Removed from saved', 'સાચવેલામાંથી દૂર કર્યું'));
+    },
+    async 'delete-own'(el) {
+      if (!confirm(L('Delete this? It will be removed for everyone.', 'આ કાઢી નાખવું છે? બધા માટે દૂર થશે.'))) return;
+      await del(el.dataset.coll, el.dataset.id); route(true); toast(L('Deleted', 'કાઢી નાખ્યું'));
+    },
+    'remove-photo'(el) {
+      pendingPhoto = '';
+      const f = el.closest('form'); const inp = f && f.querySelector('input[name="photo"]'); if (inp) inp.value = '';
+      const pv = f && f.querySelector('#photo-preview'); if (pv) pv.innerHTML = '';
     },
     'add-business'() {
       const cats = ['Food', 'Fashion', 'Home business', 'Services', 'Industrial', 'Health'];
@@ -1299,6 +1697,7 @@
     },
     quote(el) {
       const r = S.requirements.find((x) => x.id === el.dataset.id); if (!r) return;
+      if (r.quoted) { toast(L('You have already sent a quotation for this', 'તમે આ માટે ક્વોટેશન મોકલી દીધું છે')); return; }
       openModal(L('Send quotation', 'ક્વોટેશન મોકલો') + ' — ' + r.title, `<form class="form" data-form="quote" data-id="${esc(r.id)}">
         <label>${L('Company name', 'કંપનીનું નામ')}<input name="company" required></label>${contactFields()}
         <label>${L('Quoted amount (₹)', 'ક્વોટ રકમ (₹)')}<input name="amount" required inputmode="numeric"></label>
@@ -1317,6 +1716,7 @@
     },
     apply(el) {
       const j = S.jobs.find((x) => x.id === el.dataset.id); if (!j) return;
+      if (j.applied) { toast(L('You have already applied for this job', 'તમે આ નોકરી માટે અરજી કરી દીધી છે')); return; }
       openModal((j.type === 'Referral' ? L('Ask for referral', 'રેફરલ માંગો') : L('Apply', 'અરજી કરો')) + ' — ' + j.title, `<form class="form" data-form="apply" data-id="${esc(j.id)}">
         ${contactFields()}<label>${L('Qualification & experience', 'લાયકાત અને અનુભવ')}<textarea name="note" rows="3" required></textarea></label>
         <label>${L('Resume link (optional)', 'રિઝ્યુમ લિંક (વૈકલ્પિક)')}<input name="resume" type="url" placeholder="https://"></label>
@@ -1324,7 +1724,7 @@
     },
     'apply-sch'(el) {
       const s = S.scholarships.find((x) => x.id === el.dataset.id); if (!s) return;
-      openModal(L('Scholarship application', 'શિષ્યવૃત્તિ અરજી') + ' — ' + s.title, `<form class="form" data-form="apply-sch" data-title="${esc(s.title)}">
+      openModal(L('Scholarship application', 'શિષ્યવૃત્તિ અરજી') + ' — ' + s.title, `<form class="form" data-form="apply-sch" data-id="${esc(s.id)}" data-title="${esc(s.title)}">
         <label>${L('Student name', 'વિદ્યાર્થીનું નામ')}<input name="name" required></label>
         <div class="form-grid"><label>${L('Course / class', 'અભ્યાસક્રમ / ધોરણ')}<input name="course" required></label><label>${L('Last result (%)', 'છેલ્લું પરિણામ (%)')}<input name="pct" required inputmode="decimal"></label></div>
         <label>${L('Parent mobile', 'વાલીનો મોબાઇલ')}<input name="phone" required inputmode="tel" value="${esc(mePhone())}"></label>
@@ -1342,11 +1742,11 @@
         <label>${L('Your name', 'તમારું નામ')}<input name="name" required value="${esc(meName())}"></label>
         ${submitRow('Request session', 'સત્રની વિનંતી મોકલો')}</form>`);
     },
-    congrats(el) {
+    async congrats(el) {
       const a = S.achievements.find((x) => x.id === el.dataset.id); if (!a) return;
-      if (S.congratulated[a.id]) { delete S.congratulated[a.id]; a.congrats--; }
-      else { S.congratulated[a.id] = 1; a.congrats++; toast(L(`You congratulated ${esc(a.name)} 🎉`, `તમે ${esc(a.name)} ને અભિનંદન આપ્યા 🎉`)); }
-      save(); refresh('tl-list');
+      const on = await toggle('congrats', a.id, {}, { toId: a.ownerId || '' });
+      if (on) toast(L(`You congratulated ${esc(a.name)} 🎉`, `તમે ${esc(a.name)} ને અભિનંદન આપ્યા 🎉`));
+      refresh('tl-list');
     },
     'add-achievement'() {
       const cats = ['Academic', 'Sports', 'Professional', 'Business'];
@@ -1357,13 +1757,62 @@
         <label>${L('A few words', 'થોડા શબ્દો')}<textarea name="desc" rows="2"></textarea></label>
         ${submitRow('Share', 'શેર કરો')}</form>`);
     },
-    rsvp(el) {
+    async rsvp(el) {
       const e = S.events.find((x) => x.id === el.dataset.id); if (!e) return;
-      e.rsvp = !e.rsvp; e.going += e.rsvp ? 1 : -1; save(); route(true);
-      if (e.rsvp) toast(L('Registered — see you there!', 'નોંધણી થઈ — ત્યાં મળીએ!'));
+      const on = await toggle('rsvp', e.id, { name: myName() });
+      route(true);
+      if (on) toast(L('Registered — see you there!', 'નોંધણી થઈ — ત્યાં મળીએ!'));
+    },
+    'add-event'() {
+      openModal(L('Add a Samaj event', 'સમાજનો કાર્યક્રમ ઉમેરો'), `<form class="form" data-form="event">
+        <label>${L('Event name', 'કાર્યક્રમનું નામ')}<input name="title" required maxlength="120"></label>
+        <div class="form-grid"><label>${L('Date', 'તારીખ')}<input type="date" name="date" required min="${new Date().toISOString().slice(0, 10)}"></label>
+        <label>${L('Time', 'સમય')}<input name="time" required placeholder="10:00 AM"></label></div>
+        <label>${L('Place', 'સ્થળ')}<input name="place" required></label>
+        <label>${L('Details', 'વિગતો')}<textarea name="desc" rows="2" maxlength="400"></textarea></label>
+        ${submitRow('Publish event', 'કાર્યક્રમ પ્રકાશિત કરો')}</form>`);
+    },
+    'become-mentor'() {
+      const m = S.mentors.find((x) => x.remote && x.ownerId === myId()) || {};
+      openModal(L('Become a mentor', 'મેન્ટર બનો'), `<form class="form" data-form="mentor">
+        <p class="muted small">${L('Students and young members will be able to book 15- or 30-minute guidance sessions with you.', 'વિદ્યાર્થીઓ અને યુવાનો તમારી સાથે 15 કે 30 મિનિટનું માર્ગદર્શન સત્ર બુક કરી શકશે.')}</p>
+        <label>${L('Your title', 'તમારું પદ / વ્યવસાય')}<input name="title" required value="${esc(m.title || (S.me ? S.me.profession : ''))}"></label>
+        <label>${L('Topics you can guide on (comma separated)', 'કયા વિષયો પર માર્ગદર્શન આપી શકો (અલ્પવિરામથી અલગ)')}<input name="topics" required value="${esc((m.topics || []).join(', '))}" placeholder="Engineering careers, Study in UK"></label>
+        <div class="form-grid"><label>${L('City', 'શહેર')}<input name="city" required value="${esc(m.city || (S.me ? S.me.city : ''))}"></label>
+        <label>${L('Languages', 'ભાષાઓ')}<input name="langs" value="${esc(m.langs || 'Gujarati, English')}"></label></div>
+        ${submitRow(m.id ? 'Save' : 'Become a mentor', m.id ? 'સાચવો' : 'મેન્ટર બનો')}</form>`);
+    },
+    'add-vendor'() {
+      const cats = ['Electrical', 'Mechanical', 'Fabrication', 'Chemicals', 'Safety', 'Logistics'];
+      openModal(L('List as a vendor / supplier', 'વેન્ડર / સપ્લાયર તરીકે નોંધાવો'), `<form class="form" data-form="vendor">
+        <label>${L('Company name', 'કંપનીનું નામ')}<input name="name" required></label>
+        <div class="form-grid"><label>${L('Category', 'શ્રેણી')}<select name="category">${cats.map((c) => `<option value="${c}">${esc(cat(c))}</option>`).join('')}</select></label>
+        <label>${L('City', 'શહેર')}<input name="city" required value="${esc(S.me ? S.me.city : '')}"></label></div>
+        <label>${L('Products / services', 'ઉત્પાદનો / સેવાઓ')}<textarea name="products" rows="2" required></textarea></label>
+        <p class="muted small">${icon('shield', 13)} ${L('Shown to members after the Samaj admin verifies it.', 'સમાજ એડમિન ચકાસે પછી સભ્યોને દેખાશે.')}</p>
+        ${submitRow('Submit for verification', 'ચકાસણી માટે મોકલો')}</form>`);
+    },
+    'add-clinic'() {
+      openModal(L('List your clinic', 'તમારું ક્લિનિક ઉમેરો'), `<form class="form" data-form="clinic">
+        <div class="form-grid"><label>${L('Doctor name', 'ડોક્ટરનું નામ')}<input name="name" required value="${esc(S.me ? S.me.name : '')}"></label>
+        <label>${L('Specialty', 'વિશેષતા')}<input name="specialty" required placeholder="General Physician"></label>
+        <label>${L('Clinic / hospital', 'ક્લિનિક / હોસ્પિટલ')}<input name="clinic" required></label>
+        <label>${L('City', 'શહેર')}<input name="city" required value="${esc(S.me ? S.me.city : '')}"></label></div>
+        <label>${L('Timings', 'સમય')}<input name="timing" placeholder="Mon–Sat, 10 AM–1 PM"></label>
+        <label>${L('Offer for members (optional)', 'સભ્યો માટે ઓફર (વૈકલ્પિક)')}<input name="offer" placeholder="10% off for members"></label>
+        ${submitRow('Submit for verification', 'ચકાસણી માટે મોકલો')}</form>`);
+    },
+    'ask-help'() {
+      openModal(L('Request support', 'સહાયની વિનંતી'), `<form class="form" data-form="helpreq">
+        <label>${L('Type', 'પ્રકાર')}<select name="type">${['Medical', 'Education', 'Other'].map((t) => `<option value="${t}">${esc(cat(t))}</option>`).join('')}</select></label>
+        <label>${L('What is the support for?', 'સહાય શેના માટે?')}<input name="title" required maxlength="120"></label>
+        <div class="form-grid"><label>${L('City', 'શહેર')}<input name="city" required value="${esc(S.me ? S.me.city : '')}"></label>
+        <label>${L('Amount needed', 'જરૂરી રકમ')}<input name="need" required placeholder="₹50,000"></label></div>
+        <p class="muted small">${icon('shield', 13)} ${L('The Samaj admin verifies every request before it is shown.', 'દરેક વિનંતી દર્શાવતા પહેલાં સમાજ એડમિન ચકાસે છે.')}</p>
+        ${submitRow('Submit request', 'વિનંતી મોકલો')}</form>`);
     },
     contribute(el) {
-      openModal(L('Support', 'સહાય') + ' — ' + el.dataset.title, `<form class="form" data-form="contribute">
+      openModal(L('Support', 'સહાય') + ' — ' + el.dataset.title, `<form class="form" data-form="contribute" data-id="${esc(el.dataset.id || '')}" data-to="${esc(el.dataset.to || '')}" data-title="${esc(el.dataset.title)}">
         <p class="muted">${L('In the production version, contributions go only through the Samaj trust’s official account with a receipt.', 'પ્રોડક્શન વર્ઝનમાં સહાય ફક્ત સમાજ ટ્રસ્ટના સત્તાવાર ખાતા દ્વારા રસીદ સાથે થશે.')}</p>
         ${contactFields()}<label>${L('Pledge amount (₹)', 'સહાય રકમ (₹)')}<input name="amount" required inputmode="numeric" placeholder="1000"></label>
         ${submitRow('Pledge support', 'સહાયનો સંકલ્પ કરો')}</form>`);
@@ -1415,17 +1864,50 @@
     },
     approve(el) { if (el.dataset.remote) { decideRemote(el.dataset.id, 'approved'); return; } closeModal(); moderate(el.dataset.id, true); },
     'reload-joins'() { loadRemoteJoins(); },
+    async 'reset-pin'(el) {
+      if (!confirm(L(`Reset the PIN for ${el.dataset.name}? A new temporary PIN will be shown to you.`, `${el.dataset.name} નો PIN રીસેટ કરવો છે? નવો કામચલાઉ PIN તમને દેખાશે.`))) return;
+      el.disabled = true;
+      const r = await api('resetPin', { adminToken: adminToken(), id: el.dataset.id });
+      el.disabled = false;
+      if (!r.ok) { toast(r.error === 'network' ? netErr() : L('Could not reset the PIN', 'PIN રીસેટ થઈ શક્યો નથી')); return; }
+      openModal(L('Temporary PIN', 'કામચલાઉ PIN'), `<div class="temp-pin">
+        <p>${L(`Share this PIN with ${esc(el.dataset.name)} privately (call or in person):`, `આ PIN ${esc(el.dataset.name)} ને ખાનગી રીતે (ફોન કે રૂબરૂ) જણાવો:`)}</p>
+        <p class="pin-big">${esc(r.pin)}</p>
+        <p class="muted small">${L('They log in with their mobile number and this PIN. The old PIN no longer works.', 'તેઓ મોબાઇલ નંબર અને આ PIN થી લોગિન કરશે. જૂનો PIN હવે ચાલશે નહીં.')}</p></div>`);
+      loadAdminMembers();
+    },
+    'member-logout'() {
+      if (!confirm(L('Log out of Rana Connect on this device?', 'આ ડિવાઇસ પરથી રાણા કનેક્ટમાંથી લોગઆઉટ કરવું છે?'))) return;
+      stopPoll();
+      S.members = S.members.filter((m) => !m.remote && m.id !== (S.me && S.me.id));
+      S.me = null; resetShared();
+      toast(L('Logged out', 'લોગઆઉટ થયું')); location.hash = '#/';
+    },
     'check-now'(el) { el.disabled = true; checkStatus().finally(() => { el.disabled = false; }); },
-    'admin-logout'() { setAdmin(false); toast(L('Logged out of admin', 'એડમિનમાંથી લોગઆઉટ થયું')); location.hash = '#/'; route(true); },
+    'admin-logout'() { setAdmin(false); if (!isMember()) resetShared(); toast(L('Logged out of admin', 'એડમિનમાંથી લોગઆઉટ થયું')); location.hash = '#/'; route(true); },
 
     /* matrimony */
-    'mat-interest'(el) {
-      const id = el.dataset.id;
-      if (S.matInterest[id]) delete S.matInterest[id];
-      else { S.matInterest[id] = Date.now(); toast(L('Interest sent — the family will be notified', 'રસ મોકલ્યો — પરિવારને જાણ કરાશે')); }
-      save(); route(true);
+    async 'mat-interest'(el) {
+      const p = S.matrimony.find((x) => x.id === el.dataset.id); if (!p) return;
+      if (S.myMat && p.id === S.myMat.id) return;
+      const on = await toggle('matint', p.id, { name: myName(), profileName: p.name }, { toId: p.ownerId || '' });
+      route(true);
+      if (!on) { delete S.demoAccepted[p.id]; rebuild(); save(); route(true); return; }
+      toast(L('Interest sent — the family will be notified', 'રસ મોકલ્યો — પરિવારને જાણ કરાશે'));
+      if (!p.remote) { // sample profiles: simulate the family accepting, so the demo shows the next step
+        setTimeout(() => { if (!S.matInterest[p.id]) return; S.demoAccepted[p.id] = 1; rebuild(); save(); rerender();
+          toast(L(`${esc(p.name)}'s family accepted your interest — photo and contact unlocked`, `${esc(p.name)} ના પરિવારે તમારો રસ સ્વીકાર્યો — ફોટો અને સંપર્ક ખુલ્યા`)); }, 4000);
+      }
     },
-    'mat-short'(el) { const id = el.dataset.id; if (S.matShort[id]) delete S.matShort[id]; else S.matShort[id] = 1; save(); route(true); },
+    async 'mat-accept'(el) {
+      if (!S.myMat) return;
+      await put('matacc', S.myMat.id + '|' + el.dataset.from, { target: S.myMat.id, name: myName() }, { toId: el.dataset.from });
+      route(true); toast(L('Interest accepted — they can now see your photo and contact', 'રસ સ્વીકાર્યો — હવે તેઓ ફોટો અને સંપર્ક જોઈ શકશે'));
+    },
+    'mat-short'(el) {
+      const id = el.dataset.id; if (S.matShort[id]) delete S.matShort[id]; else S.matShort[id] = 1; save(); route(true);
+      toast(S.matShort[id] ? L('Added to your shortlist', 'શોર્ટલિસ્ટમાં ઉમેર્યું') : L('Removed from shortlist', 'શોર્ટલિસ્ટમાંથી દૂર કર્યું'));
+    },
     'mat-create'() {
       const p = S.myMat || {};
       const whom = [['Self', 'પોતે'], ['Son', 'પુત્ર'], ['Daughter', 'પુત્રી'], ['Brother', 'ભાઈ'], ['Sister', 'બહેન'], ['Relative', 'સંબંધી']];
@@ -1439,9 +1921,18 @@
           <label>${L('Education', 'શિક્ષણ')}<input name="education" required value="${esc(p.education)}"></label>
           <label>${L('Profession', 'વ્યવસાય')}<input name="profession" required value="${esc(p.profession)}"></label>
           <label>${L('City', 'શહેર')}<input name="city" required value="${esc(p.city || (S.me ? S.me.city : ''))}"></label>
-          <label class="span-2">${L('About (family, interests, expectations)', 'પરિચય (પરિવાર, રસ, અપેક્ષા)')}<textarea name="about" rows="3" maxlength="300">${esc(p.about)}</textarea></label>
+          <label>${L('Native place', 'વતન')}<input name="native" value="${esc(p.native || (S.me ? S.me.native : ''))}"></label>
+          <label>${L('Family type', 'કુટુંબનો પ્રકાર')}<select name="familyType">${[['Joint', 'સંયુક્ત'], ['Nuclear', 'વિભક્ત']].map((f) => `<option value="${f[0]}" ${p.familyType === f[0] ? 'selected' : ''}>${L(f[0], f[1])}</option>`).join('')}</select></label>
+          <label class="span-2">${L('Family details', 'કુટુંબની વિગતો')}<input name="familyDetails" value="${esc(p.familyDetails)}" placeholder="${L('Father: business; Mother: homemaker; 1 brother', 'પિતા: વ્યવસાય; માતા: ગૃહિણી; 1 ભાઈ')}"></label>
+          <label class="span-2">${L('About', 'પરિચય')}<textarea name="about" rows="2" maxlength="300">${esc(p.about)}</textarea></label>
+          <label class="span-2">${L('Partner expectations', 'જીવનસાથી પાસે અપેક્ષા')}<textarea name="expectations" rows="2" maxlength="300">${esc(p.expectations)}</textarea></label>
+          <label class="span-2">${L('Photo (optional)', 'ફોટો (વૈકલ્પિક)')}<input type="file" name="photo" accept="image/*"></label>
+          <label class="span-2">${L('Who can see the photo?', 'ફોટો કોણ જોઈ શકે?')}<select name="photoVis">
+            <option value="interest" ${p.photoVis !== 'members' ? 'selected' : ''}>${L('Only families whose interest I accept', 'ફક્ત જેમનો રસ હું સ્વીકારું તે પરિવારો')}</option>
+            <option value="members" ${p.photoVis === 'members' ? 'selected' : ''}>${L('All verified Samaj members', 'બધા ચકાસાયેલ સમાજ સભ્યો')}</option></select></label>
+          <div id="photo-preview" class="span-2"></div>
         </div>
-        <p class="muted small">${icon('lock', 13)} ${L('Only the first name and initial are shown. Photos are shared privately after interest is accepted.', 'ફક્ત પહેલું નામ અને અટકનો પહેલો અક્ષર દેખાશે. રસ સ્વીકારાય પછી જ ફોટો ખાનગી રીતે શેર થશે.')}</p>
+        <p class="muted small">${icon('lock', 13)} ${L('Only the first name and initial are shown. Contact details are shared only after you accept an interest.', 'ફક્ત પહેલું નામ અને અટકનો પહેલો અક્ષર દેખાશે. તમે રસ સ્વીકારો પછી જ સંપર્ક શેર થશે.')}</p>
         <label class="check"><input type="checkbox" name="consent" required ${S.myMat ? 'checked' : ''}> ${L('I/we confirm the details are true and consent to show this profile to verified Samaj members.', 'હું/અમે પુષ્ટિ કરીએ છીએ કે વિગતો સાચી છે અને ચકાસાયેલ સમાજ સભ્યોને પ્રોફાઇલ બતાવવા સંમતિ આપીએ છીએ.')} *</label>
         ${submitRow(S.myMat ? 'Save changes' : 'Submit for verification', S.myMat ? 'ફેરફાર સાચવો' : 'ચકાસણી માટે મોકલો')}</form>`);
     },
@@ -1464,21 +1955,33 @@
         <fieldset class="needs"><legend>${L('Looking for', 'શોધો છો')}</legend>${needs.map((n) => `<label class="check"><input type="checkbox" name="needs" value="${n}"> ${n}</label>`).join('')}</fieldset>
         ${submitRow('Share idea', 'વિચાર શેર કરો')}</form>`);
     },
-    'idea-interest'(el) {
+    async 'idea-interest'(el) {
       const s = S.startups.find((x) => x.id === el.dataset.id); if (!s) return;
-      if (S.ideaInterest[s.id]) { delete S.ideaInterest[s.id]; s.interested--; }
-      else { S.ideaInterest[s.id] = 1; s.interested++; toast(L(`${esc(s.founder)} will see that you are interested`, `${esc(s.founder)} ને તમારા રસની જાણ થશે`)); }
-      save(); refresh('st-list');
+      const on = await toggle('ideaint', s.id, { name: myName() }, { toId: s.ownerId || '' });
+      if (on) toast(L(`${esc(s.founder)} will see that you are interested`, `${esc(s.founder)} ને તમારા રસની જાણ થશે`));
+      refresh('st-list');
     },
-    'camp-rsvp'(el) {
+    async 'camp-rsvp'(el) {
       const c = S.healthCamps.find((x) => x.id === el.dataset.id); if (!c) return;
-      c.rsvp = !c.rsvp; c.registered += c.rsvp ? 1 : -1; save(); route(true);
-      if (c.rsvp) toast(L('Registered for the health camp', 'આરોગ્ય શિબિર માટે નોંધણી થઈ'));
+      const on = await toggle('camprsvp', c.id, { name: myName() });
+      route(true);
+      if (on) toast(L('Registered for the health camp', 'આરોગ્ય શિબિર માટે નોંધણી થઈ'));
+    },
+    async 'verify-rec'(el) {
+      const ok = el.dataset.ok === '1';
+      if (!ok && !confirm(L('Reject and remove this listing?', 'આ લિસ્ટિંગ નામંજૂર કરી દૂર કરવી છે?'))) return;
+      el.disabled = true;
+      const r = await api('verifyRecord', { adminToken: adminToken(), key: el.dataset.key, approve: ok });
+      if (!r.ok) { el.disabled = false; toast(syncErr(r)); return; }
+      toast(ok ? L('Approved — now visible to members', 'મંજૂર — હવે સભ્યોને દેખાશે') : L('Rejected and removed', 'નામંજૂર કરી દૂર કર્યું'));
+      await pull(); loadPendingRecords();
     },
     reset() {
-      if (!confirm(L('Reset all demo data to the original sample?', 'બધો ડેમો ડેટા મૂળ નમૂના મુજબ રીસેટ કરવો છે?'))) return;
-      S = window.RC_SEED(); ui.chat = []; save(); toast(L('Demo data reset', 'ડેમો ડેટા રીસેટ થયો')); location.hash = '#/';
-      route(true);
+      if (!confirm(L('Reset the demo data on this device? (Shared data in the Google Sheet is not touched.)', 'આ ડિવાઇસ પરનો ડેમો ડેટા રીસેટ કરવો છે? (Google Sheet નો શેર કરેલ ડેટા બદલાશે નહીં.)'))) return;
+      const me = SYNC ? S.me : null;
+      S = window.RC_SEED(); S.me = me; ['rec', 'savedPosts', 'demoAccepted', 'matShort'].forEach((k) => { S[k] = {}; }); S.recSince = '';
+      ui.chat = []; rebuild(); save(); toast(L('Demo data reset', 'ડેમો ડેટા રીસેટ થયો')); location.hash = '#/';
+      route(true); pull();
     }
   };
 
@@ -1534,15 +2037,24 @@
         token: (prev && prev.token) || ('t_' + Math.random().toString(36).slice(2) + Date.now().toString(36))
       };
       if (SYNC && !approved) {
+        const pin = String(fd.get('pin') || ''), pin2 = String(fd.get('pin2') || '');
+        if (pin || !prev) {
+          if (!/^\d{4,6}$/.test(pin)) { toast(L('PIN must be 4–6 digits', 'PIN 4–6 અંકનો હોવો જોઈએ')); return; }
+          if (pin !== pin2) { toast(L('The two PINs do not match', 'બંને PIN સરખા નથી')); return; }
+        }
+        me.pin = pin;
         const btn = form.querySelector('button[type="submit"]');
         const label = btn.innerHTML;
         btn.disabled = true; btn.textContent = L('Sending…', 'મોકલી રહ્યા છીએ…');
         const r = await api('submit', { request: me });
         btn.disabled = false; btn.innerHTML = label;
+        delete me.pin;
         if (!r.ok) {
+          if (r.error === 'phone-exists') { toast(L('This mobile number is already registered — please log in', 'આ મોબાઇલ નંબર પહેલેથી નોંધાયેલ છે — કૃપા કરી લોગિન કરો')); location.hash = '#/login'; return; }
           toast(r.error === 'network' ? netErr() : L('Could not send the request (' + esc(r.error) + ')', 'વિનંતી મોકલી શકાઈ નથી (' + esc(r.error) + ')'));
           return;
         }
+        me.hasPin = true;
       }
       S.me = me;
       if (approved) {
@@ -1560,12 +2072,52 @@
       toast(approved ? L('Profile updated', 'પ્રોફાઇલ અપડેટ થઈ') : L('Join request sent — the Samaj admin will review it', 'જોડાણ વિનંતી મોકલી — સમાજ એડમિન તેની ચકાસણી કરશે'));
       location.hash = approved ? '#/card' : '#/';
     },
-    async login(fd, form) {
+    async 'member-login'(fd, form) {
+      if (!SYNC) { toast(L('Member login works when the Google Sheet is connected', 'Google Sheet જોડાયેલ હોય ત્યારે સભ્ય લોગિન ચાલે છે')); return; }
+      const pin = String(fd.get('pin') || '');
+      const btn = form.querySelector('button[type="submit"]'); btn.disabled = true;
+      const r = await api('login', { phone: fd.get('phone'), pin });
+      btn.disabled = false;
+      if (!r.ok) {
+        const msg = {
+          network: netErr(),
+          locked: L('Too many wrong PINs. Try again in 15 minutes, or ask the admin to reset your PIN.', 'ઘણી વાર ખોટો PIN. 15 મિનિટ પછી ફરી પ્રયત્ન કરો, અથવા એડમિનને PIN રીસેટ કરવા કહો.'),
+          'no-pin': L('No PIN is set for this number yet. Ask the Samaj admin to reset your PIN.', 'આ નંબર માટે હજુ PIN નથી. સમાજ એડમિનને PIN રીસેટ કરવા કહો.'),
+          'unknown-action': L('The Google Sheet script needs updating — ask the admin (see SETUP.md).', 'Google Sheet સ્ક્રિપ્ટ અપડેટ કરવી પડશે — એડમિનને કહો (SETUP.md જુઓ).')
+        }[r.error] || L('Mobile number or PIN is incorrect', 'મોબાઇલ નંબર કે PIN ખોટો છે') + (r.triesLeft != null ? L(` (${r.triesLeft} tries left)`, ` (${r.triesLeft} પ્રયત્ન બાકી)`) : '');
+        toast(msg); return;
+      }
+      const m = r.member || {};
+      S.me = {
+        id: m.id, token: r.token, name: m.name, phone: m.phone, city: m.city, country: m.country || 'India', fatherName: m.fatherName, native: m.native,
+        reference: m.reference, profession: m.profession, category: m.category || 'Other', company: m.company, education: m.education, blood: m.blood,
+        family: Number(m.family) || 1, skills: String(m.skills || '').split(',').map((x) => x.trim()).filter(Boolean), donor: m.donor === 'yes',
+        status: m.status, verified: m.status === 'approved', rejectReason: m.rejectReason || '', hasPin: true,
+        submittedAt: new Date(m.submittedAt).getTime() || Date.now(),
+        memberNo: m.memberNo || ('RC-2026-' + String(Math.floor(10000 + Math.random() * 89999))), since: new Date().getFullYear()
+      };
+      S.members = S.members.filter((x) => x.id !== S.me.id);
+      if (S.me.status === 'approved') S.members.unshift(memberFromMe(S.me));
+      resetShared(); pull();
+      toast(S.me.status === 'approved' ? L(`Welcome back, ${esc(S.me.name)}!`, `ફરી સ્વાગત છે, ${esc(S.me.name)}!`) : L('Logged in — your request is still under review', 'લોગિન થયું — તમારી વિનંતીની ચકાસણી હજુ ચાલુ છે'));
+      location.hash = '#/'; syncMembers(true);
+    },
+    async 'set-pin'(fd, form) {
+      const pin = String(fd.get('pin') || ''), pin2 = String(fd.get('pin2') || '');
+      if (!/^\d{4,6}$/.test(pin)) { toast(L('PIN must be 4–6 digits', 'PIN 4–6 અંકનો હોવો જોઈએ')); return; }
+      if (pin !== pin2) { toast(L('The two PINs do not match', 'બંને PIN સરખા નથી')); return; }
+      form.querySelector('button[type="submit"]').disabled = true;
+      const r = await api('setPin', { id: S.me.id, token: S.me.token, pin });
+      if (!r.ok) { form.querySelector('button[type="submit"]').disabled = false; toast(r.error === 'network' ? netErr() : L('Could not save the PIN', 'PIN સાચવી શકાયો નથી')); return; }
+      S.me.hasPin = true; save(); closeModal();
+      toast(L('PIN saved — use it to log in on other devices', 'PIN સચવાયો — બીજા ફોનમાં લોગિન માટે તેનો ઉપયોગ કરો'));
+    },
+    async 'admin-login'(fd, form) {
       if (SYNC) {
         const btn = form.querySelector('button[type="submit"]'); btn.disabled = true;
         const r = await api('adminLogin', { user: fd.get('user'), pass: fd.get('pass') });
         btn.disabled = false;
-        if (r.ok) { setAdmin(true, r.token); toast(L('Welcome, Samaj admin', 'સમાજ એડમિન, આપનું સ્વાગત છે')); location.hash = '#/admin'; }
+        if (r.ok) { setAdmin(true, r.token); if (!isMember()) resetShared(); pull(); toast(L('Welcome, Samaj admin', 'સમાજ એડમિન, આપનું સ્વાગત છે')); location.hash = '#/admin'; }
         else if (r.error === 'network') toast(netErr());
         else if (r.error === 'password-not-set') toast(L('Set ADMIN_PASSWORD in the Apps Script first', 'પહેલા Apps Script માં ADMIN_PASSWORD સેટ કરો'));
         else toast(L('Incorrect username or password', 'યુઝરનેમ કે પાસવર્ડ ખોટો છે'));
@@ -1579,7 +2131,7 @@
       if (form.dataset.remote) { decideRemote(form.dataset.id, 'rejected', fd.get('reason')); return; }
       closeModal(); moderate(form.dataset.id, false, fd.get('reason'));
     },
-    'mat-profile'(fd) {
+    async 'mat-profile'(fd, form) {
       const gender = fd.get('gender'), age = Number(fd.get('age'));
       if (age < MIN_AGE[gender]) {
         toast(L(`Minimum age for ${gender === 'F' ? 'women' : 'men'} is ${MIN_AGE[gender]}`, `${gender === 'F' ? 'યુવતી' : 'યુવક'} માટે ઓછામાં ઓછી ઉંમર ${MIN_AGE[gender]} છે`));
@@ -1587,61 +2139,119 @@
       }
       const full = fd.get('name').trim(), parts = full.split(/\s+/);
       const isNew = !S.myMat;
-      const p = {
-        id: isNew ? uid('mm') : S.myMat.id, fullName: full, name: parts[0] + (parts[1] ? ' ' + parts[1][0].toUpperCase() + '.' : ''),
+      const file = form.elements.photo && form.elements.photo.files[0];
+      let photo = isNew ? '' : (S.rec['matrimony:' + S.myMat.id] || {}).image || '';
+      if (file) { try { photo = await compressImage(file); } catch (e) { toast(L('Could not use that photo — try another', 'આ ફોટો વાપરી શકાયો નથી — બીજો અજમાવો')); return; } }
+      const data = {
+        fullName: full, name: parts[0] + (parts[1] ? ' ' + parts[1][0].toUpperCase() + '.' : ''),
         gender, age, height: fd.get('height').trim() || '—', education: fd.get('education').trim(), profession: fd.get('profession').trim(),
-        city: fd.get('city').trim(), country: S.me ? S.me.country : 'India', about: fd.get('about').trim(), forWhom: fd.get('forWhom'),
-        managedBy: fd.get('forWhom') === 'Self' ? 'Self' : 'Parent', verified: isNew ? false : S.myMat.verified
+        city: fd.get('city').trim(), country: S.me ? S.me.country : 'India', native: fd.get('native').trim(), familyType: fd.get('familyType'),
+        familyDetails: fd.get('familyDetails').trim(), about: fd.get('about').trim(), expectations: fd.get('expectations').trim(),
+        forWhom: fd.get('forWhom'), managedBy: fd.get('forWhom') === 'Self' ? 'Self' : 'Parent', photoVis: fd.get('photoVis'),
+        contact: S.me ? S.me.phone : ''
       };
-      S.myMat = p;
-      const idx = S.matrimony.findIndex((x) => x.id === p.id);
-      if (idx >= 0) S.matrimony[idx] = p; else S.matrimony.unshift(p);
-      if (isNew) S.pending.unshift({ id: uid('q'), matId: p.id, name: p.name, type: 'Matrimony', detail: p.city + ' · ' + p.profession, ts: Date.now() });
-      save(); closeModal(); ui.mat.seek = gender === 'F' ? 'Bride' : 'Groom'; route(true);
-      toast(isNew ? L('Profile sent for Samaj verification', 'પ્રોફાઇલ સમાજ ચકાસણી માટે મોકલી') : L('Profile updated', 'પ્રોફાઇલ અપડેટ થઈ'));
+      const ok = await put('matrimony', isNew ? uid('mm') : S.myMat.id, data, { image: photo });
+      if (!ok) return;
+      closeModal(); ui.mat.seek = gender === 'F' ? 'Bride' : 'Groom'; route(true);
+      toast(isNew ? L('Profile sent for Samaj verification', 'પ્રોફાઇલ સમાજ ચકાસણી માટે મોકલી') : L('Profile updated — it will be re-verified', 'પ્રોફાઇલ અપડેટ થઈ — ફરી ચકાસણી થશે'));
     },
-    news(fd) {
-      S.news.unshift({ id: uid('n'), category: fd.get('category'), title: fd.get('title').trim(), body: fd.get('body').trim(), date: new Date().toISOString().slice(0, 10), by: isAdmin() ? 'Samaj Admin' : (S.me ? S.me.name : 'Member'), pinned: false });
-      save(); closeModal(); ui.news.cat = 'All'; route(true); toast(L('Announcement published', 'જાહેરાત પ્રકાશિત થઈ'));
+    async news(fd) {
+      const ok = await put('news', uid('n'), { category: fd.get('category'), title: fd.get('title').trim(), body: fd.get('body').trim(), pinned: false });
+      if (!ok) return;
+      closeModal(); ui.news.cat = 'All'; route(true); toast(L('Announcement published', 'જાહેરાત પ્રકાશિત થઈ'));
     },
-    idea(fd) {
-      S.startups.unshift({ id: uid('st'), name: fd.get('name').trim(), founder: S.me ? S.me.name : 'Member', city: S.me ? S.me.city : '—', sector: fd.get('sector').trim(), stage: fd.get('stage'), pitch: fd.get('pitch').trim(), needs: fd.getAll('needs'), interested: 0 });
-      save(); closeModal(); ui.startup.stage = 'All'; route(true); toast(L('Your idea is live in Startup Connect', 'તમારો વિચાર સ્ટાર્ટઅપ કનેક્ટમાં મુકાયો'));
+    async event(fd) {
+      const ok = await put('event', uid('ev'), { title: fd.get('title').trim(), date: fd.get('date'), time: fd.get('time').trim(), place: fd.get('place').trim(), desc: fd.get('desc').trim() });
+      if (!ok) return;
+      closeModal(); route(true); toast(L('Event published for all members', 'કાર્યક્રમ બધા સભ્યો માટે પ્રકાશિત થયો'));
     },
-    post(fd, form) {
-      S.posts.unshift({ id: uid('p'), author: S.me ? S.me.name : 'Guest member', role: S.me ? (S.me.profession || cat(S.me.category)) : 'Community member', category: fd.get('category'), title: fd.get('title').trim(), body: fd.get('body').trim(), ts: Date.now(), helpful: 0, saved: false });
-      save(); form.reset(); ui.feed.cat = 'All'; route(true); toast(L('Posted to the community feed', 'સમુદાય ફીડમાં પોસ્ટ થયું'));
+    async idea(fd) {
+      const ok = await put('idea', uid('st'), { name: fd.get('name').trim(), city: S.me ? S.me.city : '—', sector: fd.get('sector').trim(), stage: fd.get('stage'), pitch: fd.get('pitch').trim(), needs: fd.getAll('needs') });
+      if (!ok) return;
+      closeModal(); ui.startup.stage = 'All'; route(true); toast(L('Your idea is live in Startup Connect', 'તમારો વિચાર સ્ટાર્ટઅપ કનેક્ટમાં મુકાયો'));
     },
-    enquiry(fd, form) { S.enquiries++; save(); closeModal(); toast(L(`Enquiry sent to ${esc(form.dataset.to)}`, `${esc(form.dataset.to)} ને પૂછપરછ મોકલી`)); },
-    business(fd) {
-      S.bazaar.unshift({ id: uid('b'), name: fd.get('name').trim(), owner: S.me ? S.me.name : 'Community member', category: fd.get('category'), city: fd.get('city').trim(), desc: fd.get('desc').trim(), price: fd.get('price').trim() || 'On request', featured: false, premium: false });
-      S.pending.unshift({ id: uid('q'), name: fd.get('name').trim(), type: 'Business', detail: fd.get('city').trim() + ' · ' + fd.get('category'), ts: Date.now() });
-      save(); closeModal(); ui.bazaar.cat = 'All'; ui.bazaar.q = ''; route(true); toast(L('Your business is listed', 'તમારો વ્યવસાય ઉમેરાયો'));
+    async post(fd, form) {
+      const btn = form.querySelector('button[type="submit"]'); btn.disabled = true;
+      const ok = await put('post', uid('p'), { role: S.me ? (S.me.profession || cat(S.me.category)) : 'Community member', category: fd.get('category'), title: fd.get('title').trim(), body: fd.get('body').trim() }, { image: pendingPhoto });
+      btn.disabled = false;
+      if (!ok) return;
+      pendingPhoto = ''; form.reset(); ui.feed.cat = 'All'; route(true); toast(L('Posted to the community feed', 'સમુદાય ફીડમાં પોસ્ટ થયું'));
     },
-    requirement(fd) {
-      S.requirements.unshift({ id: uid('r'), title: fd.get('title').trim(), by: S.me ? S.me.name : 'Community member', company: S.me ? (S.me.company || '—') : '—', city: fd.get('city').trim(), category: fd.get('category'), qty: fd.get('qty').trim(), deadline: L('Open', 'ખુલ્લું'), quotes: 0, ts: Date.now(), desc: fd.get('desc').trim() });
-      save(); closeModal(); ui.ind.tab = 'req'; route(true); toast(L('Requirement posted — matching vendors will be notified', 'જરૂરિયાત મૂકાઈ — યોગ્ય વેન્ડર્સને જાણ કરાશે'));
+    async enquiry(fd, form) {
+      const ok = await put('msg', uid('m'), { text: fd.get('msg').trim(), name: fd.get('name').trim(), phone: fd.get('phone').trim(), toName: form.dataset.name, about: form.dataset.about || '' }, { toId: form.dataset.to || '' });
+      if (!ok) return;
+      closeModal(); toast(L(`Message sent to ${esc(form.dataset.name)}`, `${esc(form.dataset.name)} ને સંદેશ મોકલ્યો`));
     },
-    quote(fd, form) {
-      const r = S.requirements.find((x) => x.id === form.dataset.id); if (r) r.quotes++;
-      save(); closeModal(); route(true); toast(L('Quotation submitted', 'ક્વોટેશન મોકલાયું'));
+    async business(fd) {
+      const ok = await put('bazaar', uid('b'), { name: fd.get('name').trim(), category: fd.get('category'), city: fd.get('city').trim(), desc: fd.get('desc').trim(), price: fd.get('price').trim() || 'On request', featured: false, premium: false });
+      if (!ok) return;
+      closeModal(); ui.bazaar.cat = 'All'; ui.bazaar.q = ''; route(true);
+      toast(isAdmin() ? L('Business listed', 'વ્યવસાય ઉમેરાયો') : L('Sent for verification — it appears for everyone once the admin approves', 'ચકાસણી માટે મોકલ્યું — એડમિન મંજૂર કરે પછી બધાને દેખાશે'));
     },
-    job(fd) {
-      S.jobs.unshift({ id: uid('j'), title: fd.get('title').trim(), company: fd.get('company').trim(), city: fd.get('city').trim(), type: fd.get('type'), exp: fd.get('exp').trim() || '—', salary: fd.get('salary').trim() || '—', postedBy: S.me ? S.me.name : 'Community member', ts: Date.now(), skills: fd.get('skills').split(',').map((s) => s.trim()).filter(Boolean) });
-      save(); closeModal(); ui.jobs.type = 'All'; ui.jobs.q = ''; route(true); toast(L('Job published', 'નોકરી પ્રકાશિત થઈ'));
+    async vendor(fd) {
+      const ok = await put('vendor', uid('v'), { name: fd.get('name').trim(), category: fd.get('category'), city: fd.get('city').trim(), products: fd.get('products').trim() });
+      if (!ok) return;
+      closeModal(); ui.ind.tab = 'ven'; route(true); toast(L('Sent for verification', 'ચકાસણી માટે મોકલ્યું'));
     },
-    apply(fd, form) { S.applications.push({ job: form.dataset.id, ts: Date.now() }); save(); closeModal(); route(true); toast(L('Application sent to the employer', 'અરજી મોકલાઈ')); },
-    'apply-sch'(fd, form) { closeModal(); toast(L(`Application received for ${esc(form.dataset.title)}`, `${esc(form.dataset.title)} માટે અરજી મળી`)); },
-    book(fd, form) {
+    async clinic(fd) {
+      const ok = await put('doctor', uid('d'), { name: fd.get('name').trim(), specialty: fd.get('specialty').trim(), clinic: fd.get('clinic').trim(), city: fd.get('city').trim(), timing: fd.get('timing').trim() || '—', offer: fd.get('offer').trim() });
+      if (!ok) return;
+      closeModal(); route(true); toast(L('Sent for verification', 'ચકાસણી માટે મોકલ્યું'));
+    },
+    async helpreq(fd) {
+      const ok = await put('helpreq', uid('h'), { type: fd.get('type'), title: fd.get('title').trim(), city: fd.get('city').trim(), need: fd.get('need').trim() });
+      if (!ok) return;
+      closeModal(); route(true); toast(L('Request sent — the Samaj admin will verify it', 'વિનંતી મોકલી — સમાજ એડમિન ચકાસશે'));
+    },
+    async mentor(fd) {
+      const ok = await put('mentor', myId(), { title: fd.get('title').trim(), topics: fd.get('topics').split(',').map((x) => x.trim()).filter(Boolean), city: fd.get('city').trim(), langs: fd.get('langs').trim() });
+      if (!ok) return;
+      closeModal(); route(true); toast(L('You are now listed as a mentor', 'તમે હવે મેન્ટર તરીકે નોંધાયા છો'));
+    },
+    async requirement(fd) {
+      const ok = await put('requirement', uid('r'), { title: fd.get('title').trim(), company: S.me ? (S.me.company || '—') : '—', city: fd.get('city').trim(), category: fd.get('category'), qty: fd.get('qty').trim(), deadline: L('Open', 'ખુલ્લું'), desc: fd.get('desc').trim() });
+      if (!ok) return;
+      closeModal(); ui.ind.tab = 'req'; route(true); toast(L('Requirement posted — suppliers can now send quotations', 'જરૂરિયાત મૂકાઈ — હવે સપ્લાયર્સ ક્વોટેશન મોકલી શકે'));
+    },
+    async quote(fd, form) {
+      const r = S.requirements.find((x) => x.id === form.dataset.id); if (!r) return;
+      const ok = await put('quote', r.id + '|' + myId(), { target: r.id, company: fd.get('company').trim() });
+      if (!ok) return;
+      await put('msg', uid('m'), { text: L(`Quotation: ₹${fd.get('amount').trim()} from ${fd.get('company').trim()}`, `ક્વોટેશન: ₹${fd.get('amount').trim()} — ${fd.get('company').trim()}`), name: fd.get('name').trim(), phone: fd.get('phone').trim(), toName: r.by, about: r.title }, { toId: r.ownerId || '' });
+      closeModal(); route(true); toast(L('Quotation sent to the buyer', 'ક્વોટેશન ખરીદનારને મોકલાયું'));
+    },
+    async job(fd) {
+      const ok = await put('job', uid('j'), { title: fd.get('title').trim(), company: fd.get('company').trim(), city: fd.get('city').trim(), type: fd.get('type'), exp: fd.get('exp').trim() || '—', salary: fd.get('salary').trim() || '—', skills: fd.get('skills').split(',').map((s) => s.trim()).filter(Boolean) });
+      if (!ok) return;
+      closeModal(); ui.jobs.type = 'All'; ui.jobs.q = ''; route(true); toast(L('Job published', 'નોકરી પ્રકાશિત થઈ'));
+    },
+    async apply(fd, form) {
+      const j = S.jobs.find((x) => x.id === form.dataset.id); if (!j) return;
+      const ok = await put('application', j.id + '|' + myId(), { target: j.id, job: j.title, company: j.company, name: fd.get('name').trim(), phone: fd.get('phone').trim(), note: fd.get('note').trim(), resume: fd.get('resume').trim() }, { toId: j.ownerId || '' });
+      if (!ok) return;
+      closeModal(); route(true); toast(L('Application sent to the employer', 'અરજી નોકરીદાતાને મોકલાઈ'));
+    },
+    async 'apply-sch'(fd, form) {
+      const ok = await put('schapp', form.dataset.id + '|' + myId(), { target: form.dataset.id, scholarship: form.dataset.title, name: fd.get('name').trim(), course: fd.get('course').trim(), pct: fd.get('pct').trim(), phone: fd.get('phone').trim() });
+      if (!ok) return;
+      closeModal(); toast(L(`Application received for ${esc(form.dataset.title)} — the committee will contact you`, `${esc(form.dataset.title)} માટે અરજી મળી — સમિતિ તમારો સંપર્ક કરશે`));
+    },
+    async book(fd, form) {
       const m = S.mentors.find((x) => x.id === form.dataset.id); if (!m) return;
-      S.bookings.unshift({ mentor: m.name, date: fd.get('date'), slot: fd.get('slot'), mins: form.dataset.mins, q: fd.get('q') });
-      save(); closeModal(); route(true); toast(L(`Session requested with ${esc(m.name)}`, `${esc(m.name)} સાથે સત્રની વિનંતી મોકલી`));
+      const ok = await put('booking', uid('bk'), { target: m.id, mentor: m.name, date: fd.get('date'), slot: fd.get('slot'), mins: form.dataset.mins, q: fd.get('q').trim(), name: fd.get('name').trim(), phone: mePhone() }, { toId: m.ownerId || '' });
+      if (!ok) return;
+      closeModal(); route(true); toast(L(`Session requested with ${esc(m.name)}`, `${esc(m.name)} સાથે સત્રની વિનંતી મોકલી`));
     },
-    achievement(fd) {
-      S.achievements.unshift({ id: uid('a'), name: fd.get('name').trim(), city: fd.get('city').trim(), category: fd.get('category'), title: fd.get('title').trim(), desc: fd.get('desc').trim(), congrats: 0 });
-      save(); closeModal(); ui.talent.cat = 'All'; route(true); toast(L('Achievement shared 🎉', 'સિદ્ધિ શેર થઈ 🎉'));
+    async achievement(fd) {
+      const ok = await put('achievement', uid('a'), { name: fd.get('name').trim(), city: fd.get('city').trim(), category: fd.get('category'), title: fd.get('title').trim(), desc: fd.get('desc').trim() });
+      if (!ok) return;
+      closeModal(); ui.talent.cat = 'All'; route(true); toast(L('Achievement shared 🎉', 'સિદ્ધિ શેર થઈ 🎉'));
     },
-    contribute() { closeModal(); toast(L('Thank you! Your pledge has been recorded.', 'આભાર! તમારો સંકલ્પ નોંધાયો.')); },
+    async contribute(fd, form) {
+      const ok = await put('pledge', uid('pl'), { target: form.dataset.id, title: form.dataset.title, amount: fd.get('amount').trim(), name: fd.get('name').trim(), phone: fd.get('phone').trim() }, { toId: form.dataset.to || '' });
+      if (!ok) return;
+      closeModal(); route(true); toast(L('Thank you! Your pledge has been recorded — the Samaj trust will contact you.', 'આભાર! તમારો સંકલ્પ નોંધાયો — સમાજ ટ્રસ્ટ તમારો સંપર્ક કરશે.'));
+    },
     chat(fd, form) { const q = (fd.get('q') || '').trim(); if (!q) return; form.reset(); ask(q); }
   };
 
@@ -1650,7 +2260,7 @@
     '': 'home', modules: 'modules', directory: 'directory', member: 'member', global: 'global', register: 'register', card: 'card',
     feed: 'feed', bazaar: 'bazaar', industry: 'industry', careers: 'careers', education: 'education', mentors: 'mentors',
     talent: 'talent', events: 'events', help: 'help', assistant: 'assistant', admin: 'admin', search: 'search',
-    matrimony: 'matrimony', news: 'news', startup: 'startup', health: 'health', login: 'login'
+    matrimony: 'matrimony', news: 'news', startup: 'startup', health: 'health', login: 'login', 'admin-login': 'adminLogin', messages: 'messages'
   };
   const NAV = [
     ['', 'home', 'Home', 'હોમ'], ['directory', 'users', 'People', 'સભ્યો'], ['feed', 'feed', 'Feed', 'ફીડ'], ['bazaar', 'store', 'Bazaar', 'બજાર'],
@@ -1666,7 +2276,7 @@
     const top = acc === 'admin' ? NAV : acc === 'member' ? NAV.filter((n) => n[0] !== 'admin') : [];
     const bottom = acc === 'admin' ? BOTTOM.slice(0, 4).concat([['admin', 'shield', 'Admin', 'એડમિન']])
       : acc === 'member' ? BOTTOM
-        : [['', 'home', acc === 'guest' ? 'Home' : 'Status', acc === 'guest' ? 'હોમ' : 'સ્થિતિ'], ['register', 'idcard', acc === 'guest' ? 'Join' : 'My request', acc === 'guest' ? 'જોડાઓ' : 'મારી વિનંતી'], ['login', 'shield', 'Admin', 'એડમિન']];
+        : [['', 'home', acc === 'guest' ? 'Home' : 'Status', acc === 'guest' ? 'હોમ' : 'સ્થિતિ'], ['register', 'idcard', acc === 'guest' ? 'Join' : 'My request', acc === 'guest' ? 'જોડાઓ' : 'મારી વિનંતી'], ['login', 'lock', 'Login', 'લોગિન']];
     $('#topnav').innerHTML = top.map((n) => `<a href="#/${n[0]}" class="${r === n[0] ? 'active' : ''}">${L(n[2], n[3])}</a>`).join('');
     const bn = $('#bottomnav');
     bn.style.gridTemplateColumns = `repeat(${bottom.length}, 1fr)`;
@@ -1676,7 +2286,14 @@
     $('#lang-btn').title = prefs.lang === 'gu' ? 'Switch to English' : 'ગુજરાતીમાં જુઓ';
     const cta = acc === 'member' ? ['#/card', L('My Card', 'મારું કાર્ડ')]
       : acc === 'admin' ? ['#/admin', L('Admin', 'એડમિન')]
-        : acc === 'guest' ? ['#/register', L('Join', 'જોડાઓ')] : ['#/', L('My request', 'મારી વિનંતી')];
+        : acc === 'guest' ? ['#/login', L('Login', 'લોગિન')] : ['#/', L('My request', 'મારી વિનંતી')];
+    const mb = $('#msg-btn');
+    if (mb) {
+      mb.hidden = !(acc === 'member' || acc === 'admin');
+      const n = unreadCount();
+      mb.innerHTML = icon('feed', 20) + (n ? `<span class="dot-count">${n > 9 ? '9+' : n}</span>` : '');
+      mb.setAttribute('aria-label', L('Messages', 'સંદેશાઓ') + (n ? ` (${n})` : ''));
+    }
     $('#cta-register').setAttribute('href', cta[0]);
     $('#cta-register').textContent = cta[1];
     $('#demo-banner').innerHTML = `${icon('sparkle', 14)} ${L('Demo preview with fictional sample data — proposed model, not a live service.', 'નમૂનાના ડેટા સાથેનું ડેમો — એપ્લિકેશનનું પ્રસ્તાવિત મોડેલ, કાર્યરત સેવા નથી.')}`;
@@ -1692,8 +2309,9 @@
     const parts = pathPart.split('/').filter(Boolean);
     const r = parts[0] || '';
     // Members-only guard: everything except the welcome/status page, join form and admin login needs approval.
-    if (r === 'admin' && !isAdmin()) { location.replace('#/login'); return; }
-    if (r === 'login' && isAdmin()) { location.replace('#/admin'); return; }
+    if (r === 'admin' && !isAdmin()) { location.replace('#/admin-login'); return; }
+    if (r === 'admin-login' && isAdmin()) { location.replace('#/admin'); return; }
+    if (r === 'login' && hasAccess() && !isAdmin()) { location.replace('#/'); return; }
     if (!hasAccess() && !OPEN_ROUTES.includes(r)) {
       if (ROUTES[r]) toast(L('Members only — your request must be approved first', 'ફક્ત સભ્યો માટે — પહેલા તમારી વિનંતી મંજૂર થવી જોઈએ'));
       location.replace('#/'); return;
@@ -1741,6 +2359,17 @@
     setBind(el.dataset.bind, el.value);
     refresh(el.dataset.list);
   });
+  // Photo pickers (feed post, matrimony profile): compress and preview.
+  document.addEventListener('change', async (e) => {
+    const el = e.target;
+    if (!el || el.tagName !== 'INPUT' || el.type !== 'file' || el.name !== 'photo') return;
+    const file = el.files && el.files[0]; if (!file) return;
+    try {
+      const img = await compressImage(file);
+      if (el.form && el.form.dataset.form === 'post') pendingPhoto = img;
+      const pv = el.form && el.form.querySelector('#photo-preview'); if (pv) pv.innerHTML = photoPreview(img);
+    } catch (err) { el.value = ''; toast(L('Could not use that photo — try another', 'આ ફોટો વાપરી શકાયો નથી — બીજો અજમાવો')); }
+  });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal-root').hidden) closeModal(); });
   window.addEventListener('hashchange', () => route());
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyPrefs);
@@ -1772,7 +2401,12 @@
   const _chrome = renderChrome;
   renderChrome = function (r) { _chrome(r); updateInstallBtn(); };
 
+  rebuild();
   applyPrefs();
   route();
-  if (SYNC) setTimeout(() => syncMembers(true), 1500);
+  if (SYNC) {
+    setTimeout(() => { syncMembers(true); askForPinIfMissing(); pull(); }, 800);
+    setInterval(() => { if (document.visibilityState === 'visible') pull(); }, 15000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
+  }
 })();

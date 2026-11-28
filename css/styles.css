@@ -558,6 +558,65 @@ th { font-size: 12.5px; color: var(--muted); text-transform: uppercase; letter-s
 .offer { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 13.5px; color: var(--ok); font-weight: 600; }
 .section-gap { margin-top: 28px; }
 
+/* ---------- header messages button */
+.msg-btn { position: relative; }
+.dot-count { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+
+/* ---------- feed photos */
+.post-img { display: block; width: 100%; max-height: 420px; object-fit: cover; border-radius: 12px; margin-top: 12px; background: var(--surface-2); }
+.photo-btn { cursor: pointer; }
+.photo-preview:empty { display: none; }
+.pp { position: relative; display: inline-block; }
+.pp img { display: block; max-width: 180px; max-height: 140px; border-radius: 10px; object-fit: cover; }
+.pp .icon-btn { position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; }
+.composer-foot { flex-wrap: wrap; }
+.composer-foot select { flex: 1; min-width: 120px; }
+
+/* ---------- messages */
+.msg-card.unread { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+.msg-text { margin-top: 10px; white-space: pre-wrap; }
+
+/* ---------- admin: temporary PIN */
+.temp-pin { text-align: center; }
+.pin-big { font-size: 2.4rem; font-weight: 800; letter-spacing: .3em; margin: 12px 0; color: var(--primary); }
+.admin-members { margin-bottom: 20px; }
+.login-foot { margin-top: 16px; }
+
+/* ---------- matrimony photos & profile page */
+.mat-link { display: block; color: inherit; }
+.mat-thumb, .mat-noimg { width: 64px; height: 64px; border-radius: 16px; overflow: hidden; flex-shrink: 0; position: relative; display: grid; place-items: center; }
+.mat-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mat-thumb.locked img, .mat-big.locked img { filter: blur(12px) saturate(.6); transform: scale(1.1); }
+.mat-noimg { background: hsl(var(--h) 55% 88%); color: hsl(var(--h) 55% 28%); font-weight: 700; font-size: 22px; }
+.mat-noimg.big { width: 100%; height: 100%; font-size: 64px; border-radius: 0; }
+.mat-lockchip { position: absolute; inset: auto 4px 4px auto; background: rgba(0,0,0,.55); color: #fff; border-radius: 8px; width: 24px; height: 24px; display: grid; place-items: center; }
+.mat-detail { display: grid; gap: 16px; }
+.mat-side { display: grid; gap: 10px; align-content: start; }
+.mat-big { position: relative; aspect-ratio: 4 / 5; border-radius: var(--radius); overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); }
+.mat-big img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mat-big-lock { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; text-align: center; padding: 20px; color: #fff; background: rgba(10, 30, 50, .45); }
+.mat-big-lock p { font-weight: 600; max-width: 240px; }
+.mat-main { display: grid; gap: 12px; align-content: start; }
+.mat-headcard h1 { font-size: 1.6rem; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mat-sect .details { grid-template-columns: 1fr 1fr; }
+@media (min-width: 900px) {
+  .mat-detail { grid-template-columns: 340px 1fr; align-items: start; }
+  .mat-side { position: sticky; top: 84px; }
+}
+
+/* ---------- small phones: keep the header on one line */
+@media (max-width: 420px) {
+  .topbar-inner { gap: 8px; padding: 8px 12px; }
+  .top-actions { gap: 4px; }
+  .top-actions .icon-btn { width: 36px; height: 36px; }
+  .top-actions .lang-btn { min-width: 36px; padding: 0 8px; }
+  .top-actions .btn-sm { padding: 0 10px; }
+  .brand { gap: 8px; }
+  .brand-logo { width: 36px; height: 36px; }
+  .brand-text strong { font-size: 15px; white-space: nowrap; }
+}
+@media (max-width: 380px) { #theme-btn { display: none; } }
+
 /* ---------- footer */
 .site-footer { border-top: 1px solid var(--border); background: var(--surface); }
 .footer-inner { max-width: 1200px; margin: 0 auto; padding: 24px 16px; display: grid; gap: 8px; }

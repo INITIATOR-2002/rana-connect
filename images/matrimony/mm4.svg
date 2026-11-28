@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" role="img" aria-label="Illustrated portrait (fictional profile)">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EFEBE9"/><stop offset="1" stop-color="#BCAAA4"/></linearGradient></defs>
+<rect width="400" height="500" fill="url(#bg)"/>
+<circle cx="330" cy="80" r="90" fill="#ffffff" opacity=".18"/><circle cx="60" cy="430" r="120" fill="#ffffff" opacity=".12"/>
+<path d="M48 500 C58 405 128 372 200 372 C272 372 342 405 352 500 Z" fill="#5D4037"/>
+<path d="M176 372 L200 430 L224 372 Z" fill="#D7CCC8"/>
+<circle cx="200" cy="448" r="4" fill="#ffffff" opacity=".8"/><circle cx="200" cy="472" r="4" fill="#ffffff" opacity=".8"/>
+<rect x="172" y="292" width="56" height="92" rx="24" fill="#a26e4b"/>
+<ellipse cx="128" cy="232" rx="13" ry="21" fill="#a26e4b"/><ellipse cx="272" cy="232" rx="13" ry="21" fill="#a26e4b"/>
+<ellipse cx="200" cy="226" rx="73" ry="88" fill="#B97D56"/>
+<path d="M124 212 C112 118 288 118 276 212 C270 168 236 148 196 152 C170 156 150 170 124 212 Z" fill="#16100c"/>
+<path d="M150 170 C190 150 240 152 270 186" stroke="#251b14" stroke-width="3" fill="none" opacity=".6"/>
+<path d="M152 196 Q170 186 188 194" stroke="#16100c" stroke-width="5" stroke-linecap="round" fill="none"/>
+<path d="M212 194 Q230 186 248 196" stroke="#16100c" stroke-width="5" stroke-linecap="round" fill="none"/>
+<ellipse cx="170" cy="216" rx="13" ry="8" fill="#ffffff"/><circle cx="170" cy="216" r="6.5" fill="#3b2418"/><circle cx="172" cy="214" r="2" fill="#ffffff"/>
+<ellipse cx="230" cy="216" rx="13" ry="8" fill="#ffffff"/><circle cx="230" cy="216" r="6.5" fill="#3b2418"/><circle cx="232" cy="214" r="2" fill="#ffffff"/>
+<path d="M200 222 Q194 250 186 256 Q200 262 212 256" stroke="#855a3d" stroke-width="3" fill="none" stroke-linecap="round"/>
+<ellipse cx="160" cy="250" rx="13" ry="7" fill="#ff8a80" opacity=".22"/><ellipse cx="240" cy="250" rx="13" ry="7" fill="#ff8a80" opacity=".22"/>
+<path d="M172 272 Q186 262 200 270 Q214 262 228 272 Q214 278 200 274 Q186 278 172 272 Z" fill="#16100c"/>
+<path d="M180 282 Q200 298 220 282" stroke="#6f4b33" stroke-width="4" fill="none" stroke-linecap="round"/>
+</svg>

@@ -137,6 +137,21 @@ window.RC_SEED = function () {
     { id: 'mm8', name: 'Mihir R.', gender: 'M', age: 31, height: "5'11\"", education: 'MBA', profession: 'Bank Manager', city: 'Bharuch', country: 'India', about: 'Fond of trekking. Believes in mutual respect.', managedBy: 'Self', verified: true }
   ];
 
+  // Extra details for the profile page. Portraits are illustrations (not photos of real people).
+  const MAT_EXTRA = {
+    mm1: { native: 'Jhagadia', familyType: 'Joint', familyDetails: 'Father: farmer; Mother: homemaker; 1 younger brother', expectations: 'Educated, kind and family-oriented; working in Gujarat preferred.', hobbies: 'Music, cooking, travel', diet: 'Vegetarian', photoVis: 'members' },
+    mm2: { native: 'Rajpipla', familyType: 'Nuclear', familyDetails: 'Father: retired bank officer; Mother: teacher; 1 elder sister (married)', expectations: 'Graduate, understanding and respectful of both families.', hobbies: 'Cricket, reading, trekking', diet: 'Vegetarian', photoVis: 'members' },
+    mm3: { native: 'Bardoli', familyType: 'Joint', familyDetails: 'Father: textile business; Mother: homemaker; 2 brothers', expectations: 'Settled professional with good values; open to Surat or Vadodara.', hobbies: 'Dance, yoga, painting', diet: 'Vegetarian', photoVis: 'interest' },
+    mm4: { native: 'Gondal', familyType: 'Nuclear', familyDetails: 'Father: doctor; Mother: homemaker; 1 younger sister', expectations: 'Educated and caring; doctor or teacher preferred.', hobbies: 'Badminton, music', diet: 'Vegetarian', photoVis: 'members' },
+    mm5: { native: 'Navsari', familyType: 'Nuclear', familyDetails: 'Father: engineer; Mother: homemaker; 1 brother in Toronto', expectations: 'Open to settling in Canada; respectful and supportive.', hobbies: 'Photography, hiking', diet: 'Eggetarian', photoVis: 'interest' },
+    mm6: { native: 'Mandvi', familyType: 'Joint', familyDetails: 'Father and uncle run the family textile business; Mother: homemaker', expectations: 'Homely, cheerful and ready to live in a joint family.', hobbies: 'Kite flying, cricket', diet: 'Vegetarian', photoVis: 'members' },
+    mm7: { native: 'Valsad', familyType: 'Joint', familyDetails: 'Father: school principal; Mother: homemaker; 1 sister', expectations: 'Educated, calm and family-oriented; government job welcome.', hobbies: 'Kathak, reading', diet: 'Vegetarian', photoVis: 'members' },
+    mm8: { native: 'Ankleshwar', familyType: 'Nuclear', familyDetails: 'Father: business; Mother: teacher; no siblings', expectations: 'Independent, kind and positive; working woman welcome.', hobbies: 'Trekking, chess', diet: 'Vegetarian', photoVis: 'interest' }
+  };
+  matrimony.forEach((p) => Object.assign(p, {
+    photo: 'images/matrimony/' + p.id + '.svg', maritalStatus: 'Never married', contact: 'Contact through the Samaj office (sample profile)'
+  }, MAT_EXTRA[p.id] || {}));
+
   const news = [
     { id: 'n1', category: 'Notice', title: 'Rana Connect demo unveiled at the Annual Student Felicitation', titleGu: 'વાર્ષિક વિદ્યાર્થી ઇનામ વિતરણમાં રાણા કનેક્ટ ડેમો રજૂ', body: 'Members are invited to try the demo and share suggestions with the committee.', date: '2026-11-29', by: 'Samaj Committee', pinned: true },
     { id: 'n2', category: 'Committee', title: 'Executive committee meeting on 7 December', titleGu: '7 ડિસેમ્બરે કારોબારી સમિતિની બેઠક', body: 'Agenda: digital platform proposal, scholarship fund and annual calendar. Samaj Hall, Bharuch, 5:00 PM.', date: '2026-11-27', by: 'Secretary', pinned: false },
