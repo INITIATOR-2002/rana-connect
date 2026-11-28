@@ -2,6 +2,8 @@
 
 *Connect People. Create Opportunities. Grow Together.*
 
+**Live demo:** https://initiator-2002.github.io/rana-connect/ (GitHub Pages — every push to `main` redeploys)
+
 A working demonstration of the proposed Rana Samaj community platform. It's plain HTML/CSS/JS with no backend and no build step. All data is fictional and is saved only in the visitor's browser (localStorage).
 
 ## Run locally
