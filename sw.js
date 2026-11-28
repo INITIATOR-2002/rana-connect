@@ -1,6 +1,6 @@
 /* Rana Connect service worker — offline app shell.
    Bump VERSION whenever you change any file so phones pick up the update. */
-const VERSION = 'rc-v5';
+const VERSION = 'rc-v6';
 const SHELL = [
   './',
   './index.html',
@@ -48,8 +48,10 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Settings file: always try the network first so a new Google Sheet link applies immediately.
-  if (url.origin === location.origin && url.pathname.endsWith('/js/config.js')) {
+  // App code, styles and settings: network first, so a phone never runs an outdated version
+  // (an old cached app.js once kept join requests on the phone instead of sending them).
+  // The cached copy is used only when offline.
+  if (url.origin === location.origin && /\.(js|css|html|webmanifest)$/.test(url.pathname)) {
     e.respondWith(
       fetch(req).then((res) => {
         const copy = res.clone();

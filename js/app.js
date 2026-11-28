@@ -299,8 +299,11 @@
   function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
   function startPoll() { if (!pollTimer) { pollTimer = setInterval(checkStatus, 6000); checkStatus(); } }
   async function checkStatus() {
-    if (!SYNC || !S.me || !S.me.token || meStatus() !== 'pending') { stopPoll(); return; }
+    if (!SYNC || !S.me || meStatus() !== 'pending') { stopPoll(); return; }
+    // A request made by an older version (saved only on this phone) never reached the sheet.
+    if (!S.me.token) { stopPoll(); if (!S.me.notSent) { S.me.notSent = true; save(); route(true); } return; }
     const r = await api('status', { id: S.me.id, token: S.me.token });
+    if (!r.ok && r.error === 'not-found') { stopPoll(); S.me.notSent = true; save(); route(true); return; }
     lastCheck = Date.now();
     const note = $('#sync-note');
     if (note) note.textContent = r.ok ? L('Checked just now — this page updates by itself.', 'હમણાં જ તપાસ્યું — આ પેજ આપમેળે અપડેટ થશે.') : netErr();
@@ -656,7 +659,12 @@
         <button class="btn btn-text" data-action="logout">${icon('logout', 18)} ${L('Withdraw request', 'વિનંતી પાછી ખેંચો')}</button>
       </div>
     </section>
-    ${SYNC && !rejected ? `<p class="sync-row center"><span id="sync-note" class="muted small">${L('Checking for approval… this page updates by itself.', 'મંજૂરી તપાસી રહ્યા છીએ… આ પેજ આપમેળે અપડેટ થશે.')}</span>
+    ${SYNC && me.notSent ? `<section class="card not-sent">
+      <h2>${icon('x', 20)} ${L('Your request has not reached the Samaj admin yet', 'તમારી વિનંતી હજુ સમાજ એડમિન સુધી પહોંચી નથી')}</h2>
+      <p class="muted">${L('It was saved only on this phone by an older version of the app. Please send it again — your details are already filled in; just choose a PIN.', 'એપના જૂના વર્ઝને તે ફક્ત આ ફોનમાં સાચવી હતી. કૃપા કરી ફરી મોકલો — તમારી વિગતો ભરેલી છે, ફક્ત PIN પસંદ કરો.')}</p>
+      <a class="btn btn-primary" href="#/register">${icon('send', 18)} ${L('Send my request now', 'મારી વિનંતી હમણાં મોકલો')}</a>
+    </section>` : ''}
+    ${SYNC && !rejected && !me.notSent ? `<p class="sync-row center"><span id="sync-note" class="muted small">${L('Checking for approval… this page updates by itself.', 'મંજૂરી તપાસી રહ્યા છીએ… આ પેજ આપમેળે અપડેટ થશે.')}</span>
       <button class="btn btn-soft btn-sm" data-action="check-now">${icon('refresh', 16)} ${L('Check now', 'હમણાં તપાસો')}</button></p>` : ''}
     <p class="privacy-note center">${icon('shield', 14)} ${SYNC
       ? L('The Samaj admin can approve this from any phone or computer.', 'સમાજ એડમિન કોઈ પણ ફોન કે કમ્પ્યુટર પરથી આ મંજૂર કરી શકે છે.')
@@ -2038,7 +2046,7 @@
       };
       if (SYNC && !approved) {
         const pin = String(fd.get('pin') || ''), pin2 = String(fd.get('pin2') || '');
-        if (pin || !prev) {
+        if (pin || !prev || !prev.hasPin || prev.notSent) {
           if (!/^\d{4,6}$/.test(pin)) { toast(L('PIN must be 4–6 digits', 'PIN 4–6 અંકનો હોવો જોઈએ')); return; }
           if (pin !== pin2) { toast(L('The two PINs do not match', 'બંને PIN સરખા નથી')); return; }
         }
@@ -2325,7 +2333,7 @@
     app.className = 'page page-' + (ROUTES[r] || 'home');
     app.innerHTML = view(parts[1], new URLSearchParams(qs || ''));
     after.forEach((fn) => fn());
-    if (SYNC && currentRoute === '' && meStatus() === 'pending') startPoll(); else stopPoll();
+    if (SYNC && currentRoute === '' && meStatus() === 'pending' && !S.me.notSent) startPoll(); else stopPoll();
     if (SYNC && currentRoute === 'directory') syncMembers();
     if (changed && keepScroll !== true) window.scrollTo(0, 0);
     document.title = currentRoute ? `${(NAV.concat(BOTTOM).find((n) => n[0] === r) || [, , cap(r)])[2]} · Rana Connect` : 'Rana Connect';
