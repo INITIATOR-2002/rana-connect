@@ -170,6 +170,7 @@
     return `
     <section class="hero">
       <div class="hero-inner">
+        <img class="hero-logo" src="icons/logo.png" alt="${L('Rana Connect logo', 'રાણા કનેક્ટ લોગો')}">
         <span class="eyebrow">${L('Proposed community initiative', 'પ્રસ્તાવિત સામાજિક પહેલ')}</span>
         <h1>Rana Connect</h1>
         <p class="hero-tag">${L('Connect People. Create Opportunities. Grow Together.', 'લોકોને જોડીએ. તકો સર્જીએ. સાથે મળી આગળ વધીએ.')}</p>
@@ -267,6 +268,7 @@
     return `
     <section class="hero gate">
       <div class="hero-inner">
+        <img class="hero-logo" src="icons/logo.png" alt="${L('Rana Connect logo', 'રાણા કનેક્ટ લોગો')}">
         <span class="eyebrow">${icon('lock', 14)} ${L('Members only', 'ફક્ત સમાજના સભ્યો માટે')}</span>
         <h1>Rana Connect</h1>
         <p class="hero-tag">${L('Connect People. Create Opportunities. Grow Together.', 'લોકોને જોડીએ. તકો સર્જીએ. સાથે મળી આગળ વધીએ.')}</p>
@@ -458,7 +460,7 @@
   function cardHTML(me) {
     return `<div class="member-card" id="member-card">
       <div class="mc-top">
-        <span class="brand-mark sm">R</span>
+        <img class="mc-logo" src="icons/logo-128.png" alt="">
         <div><strong>Rana Connect</strong><small>${L('Digital Membership Card', 'ડિજિટલ સભ્યપદ કાર્ડ')}</small></div>
         <span class="mc-status">${me.verified ? L('VERIFIED', 'ચકાસાયેલ') : L('VERIFICATION PENDING', 'ચકાસણી બાકી')}</span>
       </div>

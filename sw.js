@@ -1,6 +1,6 @@
 /* Rana Connect service worker — offline app shell.
    Bump VERSION whenever you change any file so phones pick up the update. */
-const VERSION = 'rc-v2';
+const VERSION = 'rc-v3';
 const SHELL = [
   './',
   './index.html',
@@ -13,7 +13,9 @@ const SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
-  './icons/favicon-32.png'
+  './icons/favicon-32.png',
+  './icons/logo.png',
+  './icons/logo-128.png'
 ];
 
 self.addEventListener('install', (e) => {
