@@ -1,6 +1,6 @@
 /* Rana Connect service worker — offline app shell.
    Bump VERSION whenever you change any file so phones pick up the update. */
-const VERSION = 'rc-v1';
+const VERSION = 'rc-v2';
 const SHELL = [
   './',
   './index.html',

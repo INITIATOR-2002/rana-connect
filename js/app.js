@@ -10,7 +10,15 @@
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) { const d = JSON.parse(raw); if (d && d.v === 1) return d; }
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (d && d.v === 1) {
+          // Older saved demos: add any collections introduced since (e.g. matrimony, news).
+          const seed = window.RC_SEED();
+          Object.keys(seed).forEach((k) => { if (!(k in d)) d[k] = seed[k]; });
+          return d;
+        }
+      }
     } catch (e) { /* storage unavailable */ }
     return window.RC_SEED();
   }
@@ -33,6 +41,10 @@
     edu: { tab: 'sch' },
     talent: { cat: 'All' },
     help: { blood: 'All' },
+    mat: { seek: 'Bride', age: 'All', city: 'All', q: '' },
+    news: { cat: 'All' },
+    startup: { stage: 'All' },
+    health: { q: '' },
     chat: []
   };
 
@@ -49,6 +61,8 @@
     Academic: 'શૈક્ષણિક', Sports: 'રમતગમત', Professional: 'વ્યાવસાયિક', Medical: 'તબીબી',
     Engineering: 'એન્જિનિયરિંગ', IT: 'આઈટી', Finance: 'નાણાં', Legal: 'કાનૂની', Student: 'વિદ્યાર્થી',
     Electrical: 'ઇલેક્ટ્રિકલ', Mechanical: 'મિકેનિકલ', Chemicals: 'કેમિકલ્સ', Fabrication: 'ફેબ્રિકેશન', Logistics: 'લોજિસ્ટિક્સ', Safety: 'સેફ્ટી',
+    Bride: 'કન્યા', Groom: 'વર', Notice: 'સૂચના', Committee: 'સમિતિ', Congratulations: 'અભિનંદન', Community: 'સમુદાય', Tribute: 'શ્રદ્ધાંજલિ',
+    Idea: 'વિચાર', Prototype: 'પ્રોટોટાઇપ', 'Early revenue': 'શરૂઆતની આવક', Matrimony: 'મેટ્રિમોની', Startup: 'સ્ટાર્ટઅપ', '18–25': '18–25', '26–30': '26–30', '31+': '31+',
     Member: 'સભ્ય', Requirement: 'જરૂરિયાત', Merit: 'મેરિટ', 'Need-based': 'જરૂરિયાત આધારિત', Girls: 'દીકરીઓ માટે', Abroad: 'વિદેશ', Talent: 'પ્રતિભા', Other: 'અન્ય'
   };
   const cat = (x) => L(x, CAT[x]);
@@ -76,8 +90,9 @@
   }
   const verifiedBadge = (v) => v ? `<span class="badge badge-ok" title="${L('Verified by Samaj', 'સમાજ દ્વારા ચકાસાયેલ')}">${icon('check', 12)} ${L('Verified', 'ચકાસાયેલ')}</span>` : `<span class="badge badge-wait">${L('Pending', 'બાકી')}</span>`;
 
+  const homeBtn = () => `<a class="home-btn" href="#/">${icon('home', 16)} ${L('Home', 'હોમ')}</a>`;
   function pageHead(ic, en, gu, subEn, subGu, actions) {
-    return `<header class="page-head">
+    return `${homeBtn()}<header class="page-head">
       <div class="page-head-ic">${icon(ic, 24)}</div>
       <div class="page-head-txt"><h1>${L(en, gu)}</h1><p>${L(subEn, subGu)}</p></div>
       ${actions ? `<div class="page-head-act">${actions}</div>` : ''}
@@ -114,6 +129,10 @@
     { r: 'events', ic: 'calendar', en: 'Samaj Events', gu: 'સમાજના કાર્યક્રમો', sen: 'Events & registrations', sgu: 'કાર્યક્રમો અને નોંધણી' },
     { r: 'help', ic: 'heart', en: 'Helping Hands', gu: 'સહાયનો હાથ', sen: 'Welfare & blood donors', sgu: 'જરૂરિયાતમંદને સહાય' },
     { r: 'global', ic: 'globe', en: 'Global Connect', gu: 'ગ્લોબલ કનેક્ટ', sen: 'Members worldwide', sgu: 'વિદેશમાં વસતા સભ્યો' },
+    { r: 'matrimony', ic: 'rings', en: 'Rana Matrimony', gu: 'રાણા મેટ્રિમોની', sen: 'Voluntary, verified profiles', sgu: 'સ્વૈચ્છિક વૈવાહિક નોંધણી' },
+    { r: 'health', ic: 'medical', en: 'Health Connect', gu: 'હેલ્થ કનેક્ટ', sen: 'Doctors & health camps', sgu: 'ડોક્ટરો અને આરોગ્ય શિબિર' },
+    { r: 'startup', ic: 'rocket', en: 'Startup Connect', gu: 'સ્ટાર્ટઅપ કનેક્ટ', sen: 'Ideas & co-founders', sgu: 'નવા વિચારો અને સહ-સ્થાપકો' },
+    { r: 'news', ic: 'news', en: 'Rana News', gu: 'રાણા સમાચાર', sen: 'Notices & announcements', sgu: 'સૂચનાઓ અને જાહેરાતો' },
     { r: 'assistant', ic: 'bot', en: 'AI Assistant', gu: 'AI સહાયક', sen: 'Ask Rana Connect', sgu: 'ડિજિટલ માર્ગદર્શન' }
   ];
 
@@ -130,6 +149,9 @@
   const V = {};
 
   V.home = function () {
+    const acc = access();
+    if (acc === 'guest') return gateView();
+    if (acc === 'pending' || acc === 'rejected') return statusView();
     const countries = new Set(S.members.map((m) => m.country)).size;
     const stats = [
       [S.members.length, 'Members', 'સભ્યો'],
@@ -215,9 +237,97 @@
   V.modules = function () {
     return pageHead('grid', 'All modules', 'બધા મોડ્યુલ્સ', 'Explore every part of Rana Connect', 'રાણા કનેક્ટના દરેક વિભાગ જુઓ') +
       moduleGrid(MODULES.concat([
-        { r: S.me ? 'card' : 'register', ic: 'idcard', en: 'My Card', gu: 'મારું કાર્ડ', sen: 'Digital membership card', sgu: 'ડિજિટલ સભ્યપદ કાર્ડ' },
-        { r: 'admin', ic: 'shield', en: 'Admin', gu: 'એડમિન', sen: 'Verification & reports', sgu: 'ચકાસણી અને અહેવાલ' }
-      ]));
+        { r: S.me ? 'card' : 'register', ic: 'idcard', en: 'My Card', gu: 'મારું કાર્ડ', sen: 'Digital membership card', sgu: 'ડિજિટલ સભ્યપદ કાર્ડ' }
+      ].concat(isAdmin() ? [{ r: 'admin', ic: 'shield', en: 'Admin', gu: 'એડમિન', sen: 'Join requests & reports', sgu: 'જોડાણ વિનંતીઓ અને અહેવાલ' }] : [])));
+  };
+
+  /* ---------------------------------------------------- access control
+     Members-only: a visitor registers → the Samaj admin reviews → access opens.
+     DEMO ONLY: without a server this check runs in the browser, so it is not
+     real security. Production: verify on the backend (OTP login + admin role). */
+  const ADMIN = { user: 'admin', pass: 'Rana@2026' };
+  const ADMIN_KEY = 'rc_admin_session_v1';
+  let adminMem = false;
+  function isAdmin() { try { return sessionStorage.getItem(ADMIN_KEY) === '1'; } catch (e) { return adminMem; } }
+  function setAdmin(on) {
+    adminMem = on;
+    try { if (on) sessionStorage.setItem(ADMIN_KEY, '1'); else sessionStorage.removeItem(ADMIN_KEY); } catch (e) { }
+  }
+  function meStatus() { if (!S.me) return 'guest'; return S.me.status || (S.me.verified ? 'approved' : 'pending'); }
+  function access() { return isAdmin() ? 'admin' : meStatus() === 'approved' ? 'member' : meStatus(); }
+  const hasAccess = () => { const a = access(); return a === 'admin' || a === 'member'; };
+  const OPEN_ROUTES = ['', 'register', 'login'];
+
+  function gateView() {
+    const steps = [
+      ['idcard', 'Submit your details', 'તમારી વિગતો મોકલો', 'Name, family, native place and contact.', 'નામ, પરિવાર, વતન અને સંપર્ક.'],
+      ['shield', 'Samaj admin reviews', 'સમાજ એડમિન ચકાસણી કરે', 'The admin confirms you belong to the Rana Samaj.', 'એડમિન ખાતરી કરે કે તમે રાણા સમાજના સભ્ય છો.'],
+      ['check', 'Access opens', 'પ્રવેશ મળે', 'Your digital card, the directory and every module.', 'ડિજિટલ કાર્ડ, ડિરેક્ટરી અને દરેક મોડ્યુલ.']
+    ];
+    return `
+    <section class="hero gate">
+      <div class="hero-inner">
+        <span class="eyebrow">${icon('lock', 14)} ${L('Members only', 'ફક્ત સમાજના સભ્યો માટે')}</span>
+        <h1>Rana Connect</h1>
+        <p class="hero-tag">${L('Connect People. Create Opportunities. Grow Together.', 'લોકોને જોડીએ. તકો સર્જીએ. સાથે મળી આગળ વધીએ.')}</p>
+        <p class="hero-values">શિક્ષણ • સંસ્કાર • સહયોગ • પ્રગતિ</p>
+        <p class="gate-note">${L('A private platform for members of the Rana Samaj. Request to join — once the Samaj admin reviews and approves your request, the whole app opens for you.', 'રાણા સમાજના સભ્યો માટેનું ખાનગી પ્લેટફોર્મ. જોડાવાની વિનંતી કરો — સમાજ એડમિન ચકાસીને મંજૂરી આપે પછી આખી એપ તમારા માટે ખુલી જશે.')}</p>
+        <div class="hero-cta">
+          <a class="btn btn-light" href="#/register">${icon('idcard', 18)} ${L('Request to join', 'જોડાવાની વિનંતી કરો')}</a>
+          <a class="btn btn-ghost-light" href="#/login">${icon('shield', 18)} ${L('Admin login', 'એડમિન લોગિન')}</a>
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="section-head"><h2>${L('How joining works', 'જોડાવાની પ્રક્રિયા')}</h2></div>
+      <ol class="phases">${steps.map((s, i) => `<li class="phase"><span class="phase-no">0${i + 1}</span><strong>${icon(s[0], 18)} ${L(s[1], s[2])}</strong><p>${L(s[3], s[4])}</p></li>`).join('')}</ol>
+    </section>
+    <section class="section">
+      <div class="section-head"><h2>${L('What members get', 'સભ્યોને શું મળે છે')}</h2></div>
+      <div class="module-grid">${MODULES.map((m) => `
+        <div class="module-card locked" aria-disabled="true">
+          <span class="module-ic">${icon(m.ic, 22)}</span><span class="lock-ic">${icon('lock', 14)}</span>
+          <strong>${L(m.en, m.gu)}</strong><small>${L(m.sen, m.sgu)}</small>
+        </div>`).join('')}</div>
+    </section>`;
+  }
+
+  function statusView() {
+    const me = S.me, st = meStatus();
+    const rejected = st === 'rejected';
+    const rows = [['Name', 'નામ', me.name], ['Mobile', 'મોબાઇલ', me.phone], ['Native place', 'વતન', me.native || '—'], ['City', 'શહેર', me.city + ', ' + me.country],
+      ['Father / guardian', 'પિતા / વાલી', me.fatherName || '—'], ['Profession', 'વ્યવસાય', me.profession || cat(me.category)]];
+    return `<section class="card status-card ${rejected ? 'rejected' : ''}">
+      <div class="status-ic">${icon(rejected ? 'x' : 'clock', 34)}</div>
+      <h1>${rejected ? L('Your request was not approved', 'તમારી વિનંતી મંજૂર થઈ નથી') : L('Your request is under review', 'તમારી વિનંતીની ચકાસણી ચાલુ છે')}</h1>
+      <p class="muted">${rejected
+        ? L('Reason given by the Samaj admin:', 'સમાજ એડમિને આપેલું કારણ:') + ` <b>${esc(me.rejectReason || '—')}</b>`
+        : L('The Samaj admin will verify your details. The app opens for you as soon as your request is approved.', 'સમાજ એડમિન તમારી વિગતો ચકાસશે. વિનંતી મંજૂર થતાં જ એપ તમારા માટે ખુલી જશે.')}</p>
+      <ol class="timeline">
+        <li class="done">${icon('check', 16)} <span>${L('Request submitted', 'વિનંતી મોકલી')} · ${ago(me.submittedAt || Date.now())}</span></li>
+        <li class="${rejected ? 'fail' : 'now'}">${icon(rejected ? 'x' : 'shield', 16)} <span>${rejected ? L('Not approved', 'મંજૂર નથી') : L('Admin review in progress', 'એડમિન ચકાસણી ચાલુ')}</span></li>
+        <li>${icon('lock', 16)} <span>${L('Access to Rana Connect', 'રાણા કનેક્ટમાં પ્રવેશ')}</span></li>
+      </ol>
+      <dl class="details">${rows.map((r) => `<div><dt>${L(r[0], r[1])}</dt><dd>${esc(r[2])}</dd></div>`).join('')}</dl>
+      <div class="row-actions center">
+        <a class="btn btn-primary" href="#/register">${rejected ? L('Update & resubmit', 'સુધારીને ફરી મોકલો') : L('Edit my details', 'વિગતો સુધારો')}</a>
+        <button class="btn btn-text" data-action="logout">${icon('logout', 18)} ${L('Withdraw request', 'વિનંતી પાછી ખેંચો')}</button>
+      </div>
+    </section>
+    <p class="privacy-note center">${icon('shield', 14)} ${L('Demo tip: open “Admin login” to review and approve this request.', 'ડેમો ટીપ: આ વિનંતી ચકાસી મંજૂર કરવા “એડમિન લોગિન” ખોલો.')} <a href="#/login">${L('Admin login', 'એડમિન લોગિન')}</a></p>`;
+  }
+
+  V.login = function () {
+    return `${homeBtn()}<section class="card login-card">
+      <div class="status-ic">${icon('shield', 32)}</div>
+      <h1>${L('Admin login', 'એડમિન લોગિન')}</h1>
+      <p class="muted">${L('Only the Samaj admin can review and approve join requests.', 'ફક્ત સમાજ એડમિન જ જોડાણ વિનંતીઓ ચકાસી મંજૂર કરી શકે છે.')}</p>
+      <form class="form" data-form="login" autocomplete="off">
+        <label>${L('Username', 'યુઝરનેમ')}<input name="user" required autocapitalize="none" autocomplete="username"></label>
+        <label>${L('Password', 'પાસવર્ડ')}<input name="pass" type="password" required autocomplete="current-password"></label>
+        <div class="row-actions"><button class="btn btn-primary" type="submit">${icon('lock', 18)} ${L('Log in', 'લોગિન')}</button></div>
+      </form>
+    </section>`;
   };
 
   /* ---- directory */
@@ -273,7 +383,7 @@
       ['City', 'શહેર', m.city + ', ' + m.country], ['Blood group', 'બ્લડ ગ્રુપ', m.blood], ['Family members', 'કુટુંબના સભ્યો', m.family]
     ];
     after.push(() => renderQR($('#member-qr'), `Rana Connect | ${m.name} | ${m.profession} | ${m.city}`));
-    return `<a class="back" href="#/directory">← ${L('Back to directory', 'ડિરેક્ટરી પર પાછા')}</a>
+    return `<div class="back-row">${homeBtn()}<a class="back" href="#/directory">← ${L('Back to directory', 'ડિરેક્ટરી પર પાછા')}</a></div>
       <section class="profile card">
         <div class="profile-head">
           ${avatar(m.name, 84)}
@@ -315,12 +425,16 @@
     const me = S.me || {};
     const bloods = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
     const cats = ['IT', 'Engineering', 'Business', 'Medical', 'Education', 'Finance', 'Legal', 'Student', 'Other'];
-    return pageHead('idcard', S.me ? 'Edit your profile' : 'Member registration', S.me ? 'પ્રોફાઇલ સુધારો' : 'સભ્ય નોંધણી',
-      'Register once and get a digital membership card with QR code.', 'એક વખત નોંધણી કરો અને QR કોડ સાથે ડિજિટલ સભ્યપદ કાર્ડ મેળવો.') +
+    const approved = meStatus() === 'approved';
+    return pageHead('idcard', approved ? 'Edit your profile' : S.me ? 'Edit your join request' : 'Request to join Rana Connect',
+      approved ? 'પ્રોફાઇલ સુધારો' : S.me ? 'જોડાણ વિનંતી સુધારો' : 'રાણા કનેક્ટમાં જોડાવાની વિનંતી',
+      'For members of the Rana Samaj. The Samaj admin reviews every request before access is given.', 'રાણા સમાજના સભ્યો માટે. પ્રવેશ આપતા પહેલાં સમાજ એડમિન દરેક વિનંતી ચકાસે છે.') +
       `<form class="card form" data-form="register">
         <div class="form-grid">
           <label>${L('Full name', 'પૂરું નામ')} *<input name="name" required value="${esc(me.name)}" placeholder="${L('e.g. Rahul Rana', 'દા.ત. રાહુલ રાણા')}"></label>
           <label>${L('Mobile number', 'મોબાઇલ નંબર')} *<input name="phone" required inputmode="tel" minlength="8" maxlength="16" value="${esc(me.phone)}" placeholder="98765 43210"></label>
+          <label>${L('Father’s / guardian’s name', 'પિતા / વાલીનું નામ')} *<input name="fatherName" required value="${esc(me.fatherName)}"></label>
+          <label>${L('Native place (vatan)', 'વતન (મૂળ ગામ)')} *<input name="native" required value="${esc(me.native)}" placeholder="${L('e.g. Jhagadia', 'દા.ત. ઝઘડિયા')}"></label>
           <label>${L('City / village', 'શહેર / ગામ')} *<input name="city" required value="${esc(me.city)}" placeholder="Bharuch"></label>
           <label>${L('Country', 'દેશ')}<input name="country" value="${esc(me.country || 'India')}"></label>
           <label>${L('Profession', 'વ્યવસાય')}<input name="profession" value="${esc(me.profession)}" placeholder="${L('e.g. Software Engineer', 'દા.ત. સોફ્ટવેર એન્જિનિયર')}"></label>
@@ -330,11 +444,12 @@
           <label>${L('Blood group', 'બ્લડ ગ્રુપ')}<select name="blood">${bloods.map((b) => `<option ${me.blood === b ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
           <label>${L('Family members', 'કુટુંબના સભ્યો')}<input name="family" type="number" min="1" max="30" value="${esc(me.family || 4)}"></label>
           <label class="span-2">${L('Skills (comma separated)', 'કૌશલ્ય (અલ્પવિરામથી અલગ)')}<input name="skills" value="${esc((me.skills || []).join(', '))}" placeholder="Java, Teaching, Accounting"></label>
+          <label class="span-2">${L('Reference: a Samaj member who knows you (optional)', 'સંદર્ભ: તમને ઓળખતા સમાજના સભ્ય (વૈકલ્પિક)')}<input name="reference" value="${esc(me.reference)}" placeholder="${L('Name and city', 'નામ અને શહેર')}"></label>
         </div>
         <label class="check"><input type="checkbox" name="donor" ${me.donor ? 'checked' : ''}> ${L('I am willing to be listed as a blood donor', 'હું રક્તદાતા તરીકે નોંધાવા તૈયાર છું')}</label>
         <label class="check"><input type="checkbox" name="consent" required ${S.me ? 'checked' : ''}> ${L('I agree to share my profile with verified Samaj members.', 'હું મારી પ્રોફાઇલ ચકાસાયેલ સમાજ સભ્યો સાથે શેર કરવા સંમત છું.')} *</label>
         <div class="row-actions">
-          <button class="btn btn-primary" type="submit">${icon('check', 18)} ${S.me ? L('Save changes', 'ફેરફાર સાચવો') : L('Register & create my card', 'નોંધણી કરો અને કાર્ડ બનાવો')}</button>
+          <button class="btn btn-primary" type="submit">${icon('check', 18)} ${approved ? L('Save changes', 'ફેરફાર સાચવો') : L('Submit join request', 'જોડાણ વિનંતી મોકલો')}</button>
           ${S.me ? '' : `<button class="btn btn-soft" type="button" data-action="fill-sample">${L('Fill sample details', 'નમૂનાની વિગતો ભરો')}</button>`}
         </div>
       </form>`;
@@ -380,7 +495,7 @@
         <a class="btn btn-soft" href="#/register">${L('Edit profile', 'પ્રોફાઇલ સુધારો')}</a>
         <button class="btn btn-text" data-action="logout">${icon('logout', 18)} ${L('Remove my demo profile', 'મારી ડેમો પ્રોફાઇલ દૂર કરો')}</button>
       </div>
-      <p class="privacy-note center">${icon('shield', 14)} ${L('Your card shows “verification pending” until a Samaj admin approves it (try it in Admin).', 'સમાજ એડમિન મંજૂરી આપે ત્યાં સુધી કાર્ડ પર “ચકાસણી બાકી” દેખાશે (એડમિનમાં અજમાવો).')}</p>`;
+      <p class="privacy-note center">${icon('shield', 14)} ${L('Membership approved by the Samaj admin.', 'સભ્યપદ સમાજ એડમિન દ્વારા મંજૂર.')}</p>`;
   };
 
   /* QR: real code when the qrcodejs library loaded; otherwise a decorative pattern. */
@@ -720,6 +835,21 @@
       const e = S.events.slice().sort((a, b) => a.date.localeCompare(b.date))[0];
       return `${L('Next event:', 'આગામી કાર્યક્રમ:')} <b>${esc(L(e.title, e.titleGu))}</b> — ${fmtDate(e.date, { day: 'numeric', month: 'long' })}, ${esc(e.place)}.<br>` + linkBtn('events', 'See all events', 'બધા કાર્યક્રમો જુઓ');
     }
+    if (has('matrimon', 'marriage', 'bride', 'groom', 'rishta', 'લગ્ન', 'મેટ્રિમોની', 'કન્યા', 'જીવનસાથી')) {
+      return L('Rana Matrimony has voluntary, Samaj-verified profiles. Only first names are shown, and photos and contact details are shared after interest is accepted.', 'રાણા મેટ્રિમોનીમાં સ્વૈચ્છિક, સમાજ દ્વારા ચકાસાયેલ પ્રોફાઇલ છે. ફક્ત પહેલું નામ દેખાય છે; રસ સ્વીકારાય પછી જ ફોટો અને સંપર્ક શેર થાય છે.') + '<br>' + linkBtn('matrimony', 'Open Rana Matrimony', 'રાણા મેટ્રિમોની ખોલો');
+    }
+    if (has('doctor', 'clinic', 'hospital', 'health', 'ડોક્ટર', 'દવાખાન', 'આરોગ્ય', 'હોસ્પિટલ')) {
+      const city = S.doctors.map((d) => d.city).find((c) => q.includes(c.toLowerCase()));
+      const r = S.doctors.filter((d) => !city || d.city === city);
+      return `${L('Doctors from our community', 'સમાજના ડોક્ટરો')}${city ? ' — ' + esc(city) : ''}:` + li((r.length ? r : S.doctors).slice(0, 4).map((d) => `<li><b>${esc(d.name)}</b> — ${esc(d.specialty)}, ${esc(d.city)}</li>`)) +
+        `<small>${L('Emergency: call 112 or 108.', 'ઇમરજન્સી: 112 કે 108 પર ફોન કરો.')}</small><br>` + linkBtn('health', 'Open Health Connect', 'હેલ્થ કનેક્ટ ખોલો');
+    }
+    if (has('startup', 'co-founder', 'cofounder', 'founder', 'investor', 'સ્ટાર્ટઅપ')) {
+      return L('Startups from our community:', 'સમાજના સ્ટાર્ટઅપ:') + li(S.startups.slice(0, 4).map((s) => `<li><b>${esc(s.name)}</b> — ${esc(s.pitch)}</li>`)) + linkBtn('startup', 'Open Startup Connect', 'સ્ટાર્ટઅપ કનેક્ટ ખોલો');
+    }
+    if (has('news', 'notice', 'announcement', 'meeting', 'સમાચાર', 'સૂચના', 'જાહેરાત', 'બેઠક')) {
+      return L('Latest announcements:', 'તાજેતરની જાહેરાતો:') + li(S.news.slice(0, 3).map((n) => `<li><b>${esc(L(n.title, n.titleGu))}</b></li>`)) + linkBtn('news', 'Open Rana News', 'રાણા સમાચાર ખોલો');
+    }
     if (has('register', 'join', 'card', 'member', 'નોંધણી', 'સભ્ય', 'કાર્ડ')) {
       return L('Register once and you get a digital membership card with a QR code, a searchable profile and access to every module.', 'એક વખત નોંધણી કરો અને તમને QR સાથે ડિજિટલ સભ્યપદ કાર્ડ, પ્રોફાઇલ અને દરેક મોડ્યુલનો ઉપયોગ મળશે.') + '<br>' + linkBtn('register', 'Register now', 'હમણાં નોંધણી કરો');
     }
@@ -761,6 +891,152 @@
     }, 650);
   }
 
+  /* ---- Rana Matrimony (voluntary, privacy-first) */
+  const MIN_AGE = { F: 18, M: 21 }; // legal minimum marriage age in India
+  function matCard(p) {
+    const sent = !!S.matInterest[p.id], short = !!S.matShort[p.id], mine = !!(S.myMat && S.myMat.id === p.id);
+    return `<article class="card mat">
+      <div class="member-top">
+        <span class="mat-photo" style="--h:${hue(p.name)}" title="${L('Photo hidden until interest is accepted', 'રસ સ્વીકારાય ત્યાં સુધી ફોટો છુપાયેલ')}">${icon('eyeoff', 22)}</span>
+        <div class="member-id">
+          <strong class="member-name">${esc(p.name)}${mine ? ` <span class="badge badge-cat">${L('Your profile', 'તમારી પ્રોફાઇલ')}</span>` : ''}</strong>
+          <span class="muted">${p.age} ${L('yrs', 'વર્ષ')} · ${esc(p.height)} · ${esc(p.profession)}</span>
+          <span class="meta">${icon('pin', 14)} ${esc(p.city)}, ${esc(p.country)}</span>
+        </div>
+        ${verifiedBadge(p.verified)}
+      </div>
+      <div class="kv"><span>${icon('cap', 13)} ${esc(p.education)}</span>
+        <span>${icon('users', 13)} ${p.managedBy === 'Parent' ? L('Managed by parent', 'વાલી દ્વારા સંચાલિત') : L('Managed by self', 'સ્વયં સંચાલિત')}</span></div>
+      <p class="muted small mat-about">${esc(p.about)}</p>
+      <p class="mat-lock">${icon('lock', 13)} ${L('Photo and contact shared only after interest is accepted', 'રસ સ્વીકારાય પછી જ ફોટો અને સંપર્ક શેર થશે')}</p>
+      ${mine ? '' : `<div class="row-actions">
+        <button class="btn btn-sm ${sent ? 'btn-soft' : 'btn-primary'}" data-action="mat-interest" data-id="${esc(p.id)}">${sent ? icon('check', 16) + ' ' + L('Interest sent', 'રસ મોકલ્યો') : icon('heart', 16) + ' ' + L('Send interest', 'રસ દર્શાવો')}</button>
+        <button class="btn btn-soft btn-sm" data-action="mat-short" data-id="${esc(p.id)}">${icon('bookmark', 16)} ${short ? L('Shortlisted', 'શોર્ટલિસ્ટ કર્યું') : L('Shortlist', 'શોર્ટલિસ્ટ')}</button>
+      </div>`}
+    </article>`;
+  }
+  V.matrimony = function () {
+    const ages = ['All', '18–25', '26–30', '31+'];
+    const cities = ['All'].concat([...new Set(S.matrimony.map((p) => p.city))].sort());
+    const inAge = (a, r) => r === 'All' || (r === '18–25' ? a <= 25 : r === '26–30' ? a >= 26 && a <= 30 : a >= 31);
+    const list = () => {
+      const f = ui.mat, g = f.seek === 'Bride' ? 'F' : 'M';
+      const r = S.matrimony.filter((p) => p.gender === g && inAge(p.age, f.age) && (f.city === 'All' || p.city === f.city) &&
+        match(f.q, p.education, p.profession, p.city, p.country, p.about));
+      return `<p class="result-count">${r.length} ${L('profiles', 'પ્રોફાઇલ')}</p>` +
+        (r.length ? `<div class="grid-cards">${r.map(matCard).join('')}</div>` : empty('No profiles match these filters.', 'આ ફિલ્ટર મુજબ કોઈ પ્રોફાઇલ નથી.'));
+    };
+    const shortN = Object.keys(S.matShort).length, sentN = Object.keys(S.matInterest).length;
+    return pageHead('rings', 'Rana Matrimony', 'રાણા મેટ્રિમોની', 'Voluntary matrimonial registration within our community — verified, private and family-friendly.', 'સમાજની અંદર સ્વૈચ્છિક વૈવાહિક નોંધણી — ચકાસાયેલ, ખાનગી અને પરિવાર માટે અનુકૂળ.',
+      `<button class="btn btn-primary" data-action="mat-create">${icon('plus', 18)} ${S.myMat ? L('Edit my profile', 'મારી પ્રોફાઇલ સુધારો') : L('Create profile', 'પ્રોફાઇલ બનાવો')}</button>`) +
+      `<div class="mat-trust">
+        <span>${icon('shield', 16)} ${L('Every profile verified by the Samaj', 'દરેક પ્રોફાઇલ સમાજ દ્વારા ચકાસાયેલ')}</span>
+        <span>${icon('eyeoff', 16)} ${L('No public photos', 'જાહેર ફોટો નહીં')}</span>
+        <span>${icon('users', 16)} ${L('Parents can manage profiles', 'વાલી પ્રોફાઇલ સંભાળી શકે')}</span>
+        <span>${icon('lock', 16)} ${L('Visible only to verified members', 'ફક્ત ચકાસાયેલ સભ્યોને દેખાય')}</span>
+      </div>
+      <div class="tabs">${['Bride', 'Groom'].map((s) => `<button class="tab ${ui.mat.seek === s ? 'active' : ''}" data-action="tab" data-bind="mat.seek" data-val="${s}">${s === 'Bride' ? L('Looking for a bride', 'કન્યા શોધો') : L('Looking for a groom', 'વર શોધો')}</button>`).join('')}</div>
+      <div class="toolbar">
+        ${searchBox('mat.q', 'mat-list', ui.mat.q, L('Search education, profession, city…', 'શિક્ષણ, વ્યવસાય, શહેર શોધો…'))}
+        <label class="select-field">${icon('pin', 16)}<select data-bind="mat.city" data-list="mat-list" aria-label="City">${cities.map((c) => `<option value="${esc(c)}" ${c === ui.mat.city ? 'selected' : ''}>${c === 'All' ? L('All cities', 'બધા શહેરો') : esc(c)}</option>`).join('')}</select></label>
+      </div>
+      <p class="chips-label">${L('Age', 'ઉંમર')}</p>
+      ${chips('mat.age', 'mat-list', ages, ui.mat.age)}
+      ${shortN || sentN ? `<p class="muted small">${icon('bookmark', 14)} ${shortN} ${L('shortlisted', 'શોર્ટલિસ્ટ')} · ${icon('heart', 14)} ${sentN} ${L('interests sent', 'રસ મોકલ્યા')}</p>` : ''}
+      ${mount('mat-list', list)}
+      <p class="privacy-note">${icon('shield', 14)} ${L('Registration is completely voluntary. Minimum age as per Indian law: 18 for women, 21 for men. Report any misuse to the Samaj admin. Sample profiles are fictional.', 'નોંધણી સંપૂર્ણપણે સ્વૈચ્છિક છે. ભારતીય કાયદા મુજબ ઓછામાં ઓછી ઉંમર: યુવતી 18, યુવક 21. કોઈ દુરુપયોગ જણાય તો સમાજ એડમિનને જાણ કરો. નમૂનાની પ્રોફાઇલ કાલ્પનિક છે.')}</p>`;
+  };
+
+  /* ---- Rana News */
+  V.news = function () {
+    const cats = ['All', 'Notice', 'Committee', 'Congratulations', 'Community'];
+    const list = () => {
+      const r = S.news.filter((n) => ui.news.cat === 'All' || n.category === ui.news.cat)
+        .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.date.localeCompare(a.date));
+      return r.length ? `<div class="stack">${r.map((n) => `
+        <article class="card news ${n.pinned ? 'highlight' : ''}">
+          <div class="req-head"><span class="badge badge-cat">${esc(cat(n.category))}</span>
+            ${n.pinned ? `<span class="badge badge-prem">${icon('star', 11)} ${L('Pinned', 'પિન કરેલ')}</span>` : ''}
+            <small class="muted news-date">${fmtDate(n.date, { day: 'numeric', month: 'short', year: 'numeric' })}</small></div>
+          <h3>${esc(L(n.title, n.titleGu))}</h3>
+          <p class="muted">${esc(n.body)}</p>
+          <div class="row-actions"><span class="muted small">— ${esc(n.by)}</span>
+            <button class="btn btn-soft btn-sm" data-action="share" data-title="${esc(n.title)}">${icon('share', 16)} ${L('Share', 'શેર')}</button></div>
+        </article>`).join('')}</div>` : empty('No announcements here yet.', 'અહીં હજુ કોઈ જાહેરાત નથી.');
+    };
+    return pageHead('news', 'Rana News', 'રાણા સમાચાર', 'Official notices, committee updates and community announcements in one place.', 'સત્તાવાર સૂચનાઓ, સમિતિના સમાચાર અને સમાજની જાહેરાતો એક જ સ્થળે.',
+      `<button class="btn btn-primary" data-action="add-news">${icon('plus', 18)} ${L('Post announcement', 'જાહેરાત મૂકો')}</button>`) +
+      chips('news.cat', 'news-list', cats, ui.news.cat) + mount('news-list', list) +
+      `<p class="privacy-note">${icon('shield', 14)} ${L('In the production version only committee members and admins can post announcements.', 'પ્રોડક્શન વર્ઝનમાં ફક્ત સમિતિ સભ્યો અને એડમિન જ જાહેરાત મૂકી શકશે.')}</p>`;
+  };
+
+  /* ---- Startup Connect */
+  V.startup = function () {
+    const stages = ['All', 'Idea', 'Prototype', 'Early revenue'];
+    const list = () => {
+      const r = S.startups.filter((s) => ui.startup.stage === 'All' || s.stage === ui.startup.stage);
+      return r.length ? `<div class="grid-cards">${r.map((s) => {
+        const on = !!S.ideaInterest[s.id];
+        return `<article class="card startup">
+          <div class="req-head"><span class="module-ic">${icon('rocket', 20)}</span><span class="badge badge-cat">${esc(cat(s.stage))}</span></div>
+          <h3>${esc(s.name)}</h3>
+          <p class="muted small">${esc(s.founder)} · ${esc(s.sector)} · ${icon('pin', 12)} ${esc(s.city)}</p>
+          <p>${esc(s.pitch)}</p>
+          <p class="small needs-label"><b>${L('Looking for', 'શોધે છે')}:</b></p>
+          <div class="tags">${s.needs.map((n) => `<span class="tag tag-need">${esc(n)}</span>`).join('')}</div>
+          <div class="row-actions">
+            <button class="btn btn-sm ${on ? 'btn-soft' : 'btn-primary'}" data-action="idea-interest" data-id="${esc(s.id)}">${on ? icon('check', 16) + ' ' + L('Interested', 'રસ દર્શાવ્યો') : icon('thumb', 16) + ' ' + L("I'm interested", 'મને રસ છે')} · ${s.interested}</button>
+            <button class="btn btn-soft btn-sm" data-action="enquiry" data-name="${esc(s.founder)}">${icon('send', 16)} ${L('Message founder', 'સ્થાપકને સંદેશ')}</button>
+          </div>
+        </article>`;
+      }).join('')}</div>` : empty('No ideas at this stage yet.', 'આ તબક્કામાં હજુ કોઈ વિચાર નથી.');
+    };
+    return pageHead('rocket', 'Startup Connect', 'સ્ટાર્ટઅપ કનેક્ટ', 'Young entrepreneurs share ideas, find co-founders and connect with mentors and investors.', 'યુવા ઉદ્યોગસાહસિકો વિચારો શેર કરે, સહ-સ્થાપકો શોધે અને મેન્ટર તથા રોકાણકારો સાથે જોડાય.',
+      `<button class="btn btn-primary" data-action="add-idea">${icon('plus', 18)} ${L('Share your idea', 'તમારો વિચાર શેર કરો')}</button>`) +
+      chips('startup.stage', 'st-list', stages, ui.startup.stage) + mount('st-list', list) +
+      `<div class="card highlight cta-mini">
+        <div><h3>${L('Need guidance before you start?', 'શરૂ કરતા પહેલાં માર્ગદર્શન જોઈએ છે?')}</h3>
+        <p class="muted small">${L('Book a session with a founder or business mentor from our community.', 'સમાજના સ્થાપક કે બિઝનેસ મેન્ટર સાથે સત્ર બુક કરો.')}</p></div>
+        <a class="btn btn-primary btn-sm" href="#/mentors">${L('Find a mentor', 'મેન્ટર શોધો')} ${icon('arrow', 16)}</a>
+      </div>`;
+  };
+
+  /* ---- Health Connect */
+  V.health = function () {
+    const list = () => {
+      const r = S.doctors.filter((d) => match(ui.health.q, d.name, d.specialty, d.city, d.clinic));
+      return r.length ? `<div class="grid-cards">${r.map((d) => `
+        <article class="card doctor">
+          <div class="member-top">${avatar(d.name, 48)}
+            <div class="member-id"><strong class="member-name">${esc(d.name)}</strong><span class="muted">${esc(d.specialty)}</span>
+            <span class="meta">${icon('pin', 13)} ${esc(d.clinic)}, ${esc(d.city)}</span></div></div>
+          <div class="kv"><span>${icon('clock', 13)} ${esc(d.timing)}</span></div>
+          ${d.offer ? `<p class="offer">${icon('star', 13)} ${esc(d.offer)}</p>` : ''}
+          <div class="row-actions"><button class="btn btn-primary btn-sm" data-action="enquiry" data-name="${esc(d.name)}">${icon('calendar', 16)} ${L('Request appointment', 'એપોઇન્ટમેન્ટ માંગો')}</button></div>
+        </article>`).join('')}</div>` : empty('No doctors found.', 'કોઈ ડોક્ટર મળ્યા નથી.');
+    };
+    return pageHead('medical', 'Health Connect', 'હેલ્થ કનેક્ટ', 'Doctors from our community, health camps and emergency help.', 'સમાજના ડોક્ટરો, આરોગ્ય શિબિરો અને ઇમરજન્સી મદદ.') +
+      `<div class="emergency">
+        <a class="em" href="tel:112"><strong>112</strong><span>${L('National emergency', 'રાષ્ટ્રીય ઇમરજન્સી')}</span></a>
+        <a class="em" href="tel:108"><strong>108</strong><span>${L('Ambulance', 'એમ્બ્યુલન્સ')}</span></a>
+        <a class="em em-blood" href="#/help"><strong>${icon('drop', 24)}</strong><span>${L('Find a blood donor', 'રક્તદાતા શોધો')}</span></a>
+      </div>
+      <div class="section-head"><h2>${L('Community doctors', 'સમાજના ડોક્ટરો')}</h2></div>
+      <div class="toolbar">${searchBox('health.q', 'doc-list', ui.health.q, L('Search specialty, city, clinic…', 'વિશેષતા, શહેર, ક્લિનિક શોધો…'))}</div>
+      ${mount('doc-list', list)}
+      <div class="section-head section-gap"><h2>${L('Upcoming health camps', 'આગામી આરોગ્ય શિબિરો')}</h2></div>
+      <div class="stack">${S.healthCamps.map((c) => {
+        const d = new Date(c.date + 'T00:00:00');
+        return `<article class="event card">
+          <div class="date-block"><strong>${d.getDate()}</strong><span>${fmtDate(c.date, { month: 'short' })}</span></div>
+          <div class="event-body"><h3>${esc(L(c.title, c.titleGu))}</h3><p class="meta">${icon('pin', 13)} ${esc(c.place)}</p>
+            <div class="row-actions"><button class="btn btn-sm ${c.rsvp ? 'btn-soft' : 'btn-primary'}" data-action="camp-rsvp" data-id="${esc(c.id)}">${c.rsvp ? icon('check', 16) + ' ' + L('Registered', 'નોંધાયેલ') : L('Register free', 'મફત નોંધણી')}</button>
+            <span class="muted small">${c.registered} ${L('registered', 'નોંધાયા')}</span></div></div>
+        </article>`;
+      }).join('')}</div>
+      <p class="privacy-note">${icon('shield', 14)} ${L('Sample doctors and clinics are fictional. In an emergency, always call 112 or 108 first.', 'નમૂનાના ડોક્ટરો અને ક્લિનિક કાલ્પનિક છે. ઇમરજન્સીમાં હંમેશા પહેલા 112 કે 108 પર ફોન કરો.')}</p>`;
+  };
+
   /* ---- admin */
   V.admin = function () {
     const kpis = [
@@ -777,17 +1053,24 @@
       ['Business advertisement', 'વ્યવસાય જાહેરાત', '₹299 / month', '₹299 / મહિનો'], ['Featured promotion', 'ફીચર્ડ પ્રમોશન', '₹199 / week', '₹199 / અઠવાડિયું'],
       ['Event sponsorship', 'કાર્યક્રમ સ્પોન્સરશિપ', 'Customised', 'જરૂરિયાત મુજબ'], ['Community donations', 'સામાજિક દાન', 'Voluntary', 'સ્વૈચ્છિક']
     ];
-    return pageHead('shield', 'Admin dashboard', 'એડમિન ડેશબોર્ડ', 'Verification, moderation and reports for the Samaj committee (preview).', 'સમાજ સમિતિ માટે ચકાસણી, મોડરેશન અને અહેવાલ (પૂર્વાવલોકન).',
-      `<button class="btn btn-soft" data-action="reset">${icon('refresh', 18)} ${L('Reset demo data', 'ડેમો ડેટા રીસેટ કરો')}</button>`) +
-      `<div class="kpis">${kpis.map((k) => `<div class="kpi"><span class="module-ic">${icon(k[0], 18)}</span><strong>${k[1]}</strong><small>${L(k[2], k[3])}</small></div>`).join('')}</div>
+    const joins = S.pending.filter((p) => p.type === 'Member');
+    const others = S.pending.filter((p) => p.type !== 'Member');
+    const queue = (arr) => `<ul class="queue">${arr.map((p) => `
+            <li>${avatar(p.name, 36)}<div><strong>${esc(p.name)}</strong><small class="muted">${esc(cat(p.type))} · ${esc(p.detail)} · ${ago(p.ts)}</small></div>
+              <div class="queue-act"><button class="btn btn-primary btn-sm" data-action="review" data-id="${esc(p.id)}">${L('Review', 'ચકાસો')}</button></div></li>`).join('')}</ul>`;
+    return pageHead('shield', 'Admin dashboard', 'એડમિન ડેશબોર્ડ', 'Logged in as the Samaj admin. Review join requests, verify listings and see reports.', 'સમાજ એડમિન તરીકે લોગિન. જોડાણ વિનંતીઓ ચકાસો, લિસ્ટિંગ મંજૂર કરો અને અહેવાલ જુઓ.',
+      `<button class="btn btn-soft" data-action="reset">${icon('refresh', 18)} ${L('Reset demo data', 'ડેમો ડેટા રીસેટ')}</button>
+       <button class="btn btn-soft" data-action="admin-logout">${icon('logout', 18)} ${L('Log out', 'લોગઆઉટ')}</button>`) +
+      `<section class="card join-requests">
+        <h3 class="card-title">${icon('users', 18)} ${L('Join requests', 'જોડાણ વિનંતીઓ')} <span class="count">${joins.length}</span></h3>
+        <p class="muted small">${L('Check that each person belongs to the Rana Samaj before approving. Only approved members can open the app.', 'મંજૂરી આપતા પહેલાં ખાતરી કરો કે વ્યક્તિ રાણા સમાજની છે. ફક્ત મંજૂર સભ્યો જ એપ ખોલી શકે છે.')}</p>
+        ${joins.length ? queue(joins) : `<p class="muted">${L('No join requests waiting.', 'કોઈ જોડાણ વિનંતી બાકી નથી.')}</p>`}
+      </section>
+      <div class="kpis">${kpis.map((k) => `<div class="kpi"><span class="module-ic">${icon(k[0], 18)}</span><strong>${k[1]}</strong><small>${L(k[2], k[3])}</small></div>`).join('')}</div>
       <div class="two-col">
         <section class="card">
-          <h3 class="card-title">${icon('shield', 18)} ${L('Pending verifications', 'બાકી ચકાસણીઓ')} <span class="count">${S.pending.length}</span></h3>
-          ${S.pending.length ? `<ul class="queue">${S.pending.map((p) => `
-            <li>${avatar(p.name, 36)}<div><strong>${esc(p.name)}</strong><small class="muted">${esc(cat(p.type))} · ${esc(p.detail)} · ${ago(p.ts)}</small></div>
-              <div class="queue-act"><button class="icon-btn ok" data-action="approve" data-id="${esc(p.id)}" aria-label="Approve">${icon('check', 18)}</button>
-              <button class="icon-btn no" data-action="reject" data-id="${esc(p.id)}" aria-label="Reject">${icon('x', 18)}</button></div></li>`).join('')}</ul>`
-        : `<p class="muted">${L('All caught up. Nothing pending.', 'બધું પૂર્ણ. કંઈ બાકી નથી.')}</p>`}
+          <h3 class="card-title">${icon('shield', 18)} ${L('Other verifications', 'અન્ય ચકાસણીઓ')} <span class="count">${others.length}</span></h3>
+          ${others.length ? queue(others) : `<p class="muted">${L('All caught up. Nothing pending.', 'બધું પૂર્ણ. કંઈ બાકી નથી.')}</p>`}
         </section>
         <section class="card">
           <h3 class="card-title">${icon('chart', 18)} ${L('Members by city', 'શહેર મુજબ સભ્યો')}</h3>
@@ -980,12 +1263,91 @@
     },
     'fill-sample'() {
       const f = $('form[data-form="register"]'); if (!f) return;
-      const v = { name: 'Rahul Rana', phone: '98765 43210', city: 'Bharuch', country: 'India', profession: 'Software Engineer', category: 'IT', company: 'Self-employed', education: 'B.E. Computer', blood: 'B+', family: 4, skills: 'Java, Spring Boot, React' };
+      const v = { name: 'Rahul Rana', phone: '98765 43210', fatherName: 'Mahendrabhai Rana', native: 'Jhagadia', city: 'Bharuch', country: 'India', profession: 'Software Engineer', category: 'IT', company: 'Self-employed', education: 'B.E. Computer', blood: 'B+', family: 4, skills: 'Java, Spring Boot, React', reference: 'Amit Rana, Bharuch' };
       Object.keys(v).forEach((k) => { if (f.elements[k]) f.elements[k].value = v[k]; });
       f.elements.consent.checked = true; f.elements.donor.checked = true;
     },
-    approve(el) { moderate(el.dataset.id, true); },
-    reject(el) { moderate(el.dataset.id, false); },
+    review(el) {
+      const p = S.pending.find((x) => x.id === el.dataset.id); if (!p) return;
+      const info = p.info || {};
+      const labels = [['phone', 'Mobile', 'મોબાઇલ'], ['fatherName', 'Father / guardian', 'પિતા / વાલી'], ['native', 'Native place', 'વતન'], ['city', 'City', 'શહેર'],
+        ['profession', 'Profession', 'વ્યવસાય'], ['education', 'Education', 'શિક્ષણ'], ['family', 'Family members', 'કુટુંબના સભ્યો'], ['blood', 'Blood group', 'બ્લડ ગ્રુપ'], ['reference', 'Reference', 'સંદર્ભ']];
+      const rows = labels.filter((l) => info[l[0]]).map((l) => `<div><dt>${L(l[1], l[2])}</dt><dd>${esc(info[l[0]])}</dd></div>`).join('');
+      const isJoin = p.type === 'Member';
+      const reasons = [['Not a member of the Rana Samaj', 'રાણા સમાજના સભ્ય નથી'], ['Details incomplete or incorrect', 'વિગતો અધૂરી કે ખોટી'], ['Duplicate request', 'ડુપ્લિકેટ વિનંતી'], ['Could not verify', 'ચકાસણી થઈ શકી નથી']];
+      openModal(L('Review', 'ચકાસણી') + ' — ' + p.name, `
+        <div class="review-head">${avatar(p.name, 48)}<div><strong>${esc(p.name)}</strong><small class="muted">${esc(cat(p.type))} · ${ago(p.ts)}</small></div></div>
+        ${rows ? `<dl class="details review-details">${rows}</dl>` : `<p class="muted">${esc(p.detail)}</p>`}
+        ${isJoin ? `<div class="checklist"><p class="small"><b>${L('Before approving, confirm:', 'મંજૂરી પહેલાં ખાતરી કરો:')}</b></p>
+          <ul class="plain small"><li>${L('The family and native place belong to the Rana Samaj', 'પરિવાર અને વતન રાણા સમાજના છે')}</li>
+          <li>${L('The mobile number is reachable (call if needed)', 'મોબાઇલ નંબર ચાલુ છે (જરૂર પડે તો ફોન કરો)')}</li>
+          <li>${L('The reference, if given, knows this person', 'સંદર્ભ આપેલ હોય તો તે આ વ્યક્તિને ઓળખે છે')}</li></ul></div>` : ''}
+        <div class="row-actions"><button class="btn btn-primary" data-action="approve" data-id="${esc(p.id)}">${icon('check', 18)} ${L('Approve', 'મંજૂર કરો')}</button></div>
+        <form class="form reject-form" data-form="reject" data-id="${esc(p.id)}">
+          <label>${L('Or reject with a reason', 'અથવા કારણ સાથે નામંજૂર કરો')}<select name="reason">${reasons.map((r) => `<option value="${esc(L(r[0], r[1]))}">${L(r[0], r[1])}</option>`).join('')}</select></label>
+          <div class="row-actions"><button class="btn btn-soft btn-danger" type="submit">${icon('x', 18)} ${L('Reject', 'નામંજૂર કરો')}</button></div>
+        </form>`);
+    },
+    approve(el) { closeModal(); moderate(el.dataset.id, true); },
+    'admin-logout'() { setAdmin(false); toast(L('Logged out of admin', 'એડમિનમાંથી લોગઆઉટ થયું')); location.hash = '#/'; route(true); },
+
+    /* matrimony */
+    'mat-interest'(el) {
+      const id = el.dataset.id;
+      if (S.matInterest[id]) delete S.matInterest[id];
+      else { S.matInterest[id] = Date.now(); toast(L('Interest sent — the family will be notified', 'રસ મોકલ્યો — પરિવારને જાણ કરાશે')); }
+      save(); route(true);
+    },
+    'mat-short'(el) { const id = el.dataset.id; if (S.matShort[id]) delete S.matShort[id]; else S.matShort[id] = 1; save(); route(true); },
+    'mat-create'() {
+      const p = S.myMat || {};
+      const whom = [['Self', 'પોતે'], ['Son', 'પુત્ર'], ['Daughter', 'પુત્રી'], ['Brother', 'ભાઈ'], ['Sister', 'બહેન'], ['Relative', 'સંબંધી']];
+      openModal(S.myMat ? L('Edit matrimony profile', 'મેટ્રિમોની પ્રોફાઇલ સુધારો') : L('Create matrimony profile', 'મેટ્રિમોની પ્રોફાઇલ બનાવો'), `<form class="form" data-form="mat-profile">
+        <div class="form-grid">
+          <label>${L('Profile for', 'કોના માટે')}<select name="forWhom">${whom.map((w) => `<option value="${w[0]}" ${p.forWhom === w[0] ? 'selected' : ''}>${L(w[0], w[1])}</option>`).join('')}</select></label>
+          <label>${L('Gender', 'જાતિ')}<select name="gender"><option value="F" ${p.gender === 'F' ? 'selected' : ''}>${L('Female', 'સ્ત્રી')}</option><option value="M" ${p.gender === 'M' ? 'selected' : ''}>${L('Male', 'પુરુષ')}</option></select></label>
+          <label>${L('Full name', 'પૂરું નામ')}<input name="name" required value="${esc(p.fullName)}"></label>
+          <label>${L('Age', 'ઉંમર')}<input name="age" type="number" required min="18" max="70" value="${esc(p.age)}"></label>
+          <label>${L('Height', 'ઊંચાઈ')}<input name="height" value="${esc(p.height)}" placeholder="5'6&quot;"></label>
+          <label>${L('Education', 'શિક્ષણ')}<input name="education" required value="${esc(p.education)}"></label>
+          <label>${L('Profession', 'વ્યવસાય')}<input name="profession" required value="${esc(p.profession)}"></label>
+          <label>${L('City', 'શહેર')}<input name="city" required value="${esc(p.city || (S.me ? S.me.city : ''))}"></label>
+          <label class="span-2">${L('About (family, interests, expectations)', 'પરિચય (પરિવાર, રસ, અપેક્ષા)')}<textarea name="about" rows="3" maxlength="300">${esc(p.about)}</textarea></label>
+        </div>
+        <p class="muted small">${icon('lock', 13)} ${L('Only the first name and initial are shown. Photos are shared privately after interest is accepted.', 'ફક્ત પહેલું નામ અને અટકનો પહેલો અક્ષર દેખાશે. રસ સ્વીકારાય પછી જ ફોટો ખાનગી રીતે શેર થશે.')}</p>
+        <label class="check"><input type="checkbox" name="consent" required ${S.myMat ? 'checked' : ''}> ${L('I/we confirm the details are true and consent to show this profile to verified Samaj members.', 'હું/અમે પુષ્ટિ કરીએ છીએ કે વિગતો સાચી છે અને ચકાસાયેલ સમાજ સભ્યોને પ્રોફાઇલ બતાવવા સંમતિ આપીએ છીએ.')} *</label>
+        ${submitRow(S.myMat ? 'Save changes' : 'Submit for verification', S.myMat ? 'ફેરફાર સાચવો' : 'ચકાસણી માટે મોકલો')}</form>`);
+    },
+    /* news, startups, health */
+    'add-news'() {
+      const cats = ['Notice', 'Committee', 'Congratulations', 'Community', 'Tribute'];
+      openModal(L('Post announcement', 'જાહેરાત મૂકો'), `<form class="form" data-form="news">
+        <label>${L('Category', 'શ્રેણી')}<select name="category">${cats.map((c) => `<option value="${c}">${esc(cat(c))}</option>`).join('')}</select></label>
+        <label>${L('Title', 'શીર્ષક')}<input name="title" required maxlength="120"></label>
+        <label>${L('Details', 'વિગતો')}<textarea name="body" rows="3" required maxlength="600"></textarea></label>
+        ${submitRow('Publish', 'પ્રકાશિત કરો')}</form>`);
+    },
+    'add-idea'() {
+      const needs = ['Co-founder', 'Mentor', 'Investor', 'Pilot customers'];
+      openModal(L('Share your startup idea', 'તમારો સ્ટાર્ટઅપ વિચાર શેર કરો'), `<form class="form" data-form="idea">
+        <div class="form-grid"><label>${L('Idea / startup name', 'વિચાર / સ્ટાર્ટઅપનું નામ')}<input name="name" required></label>
+        <label>${L('Sector', 'ક્ષેત્ર')}<input name="sector" required placeholder="AgriTech, Food, EdTech…"></label></div>
+        <label>${L('Stage', 'તબક્કો')}<select name="stage">${['Idea', 'Prototype', 'Early revenue'].map((s) => `<option value="${s}">${esc(cat(s))}</option>`).join('')}</select></label>
+        <label>${L('Your idea in two lines', 'બે લીટીમાં તમારો વિચાર')}<textarea name="pitch" rows="3" required maxlength="300"></textarea></label>
+        <fieldset class="needs"><legend>${L('Looking for', 'શોધો છો')}</legend>${needs.map((n) => `<label class="check"><input type="checkbox" name="needs" value="${n}"> ${n}</label>`).join('')}</fieldset>
+        ${submitRow('Share idea', 'વિચાર શેર કરો')}</form>`);
+    },
+    'idea-interest'(el) {
+      const s = S.startups.find((x) => x.id === el.dataset.id); if (!s) return;
+      if (S.ideaInterest[s.id]) { delete S.ideaInterest[s.id]; s.interested--; }
+      else { S.ideaInterest[s.id] = 1; s.interested++; toast(L(`${esc(s.founder)} will see that you are interested`, `${esc(s.founder)} ને તમારા રસની જાણ થશે`)); }
+      save(); refresh('st-list');
+    },
+    'camp-rsvp'(el) {
+      const c = S.healthCamps.find((x) => x.id === el.dataset.id); if (!c) return;
+      c.rsvp = !c.rsvp; c.registered += c.rsvp ? 1 : -1; save(); route(true);
+      if (c.rsvp) toast(L('Registered for the health camp', 'આરોગ્ય શિબિર માટે નોંધણી થઈ'));
+    },
     reset() {
       if (!confirm(L('Reset all demo data to the original sample?', 'બધો ડેમો ડેટા મૂળ નમૂના મુજબ રીસેટ કરવો છે?'))) return;
       S = window.RC_SEED(); ui.chat = []; save(); toast(L('Demo data reset', 'ડેમો ડેટા રીસેટ થયો')); location.hash = '#/';
@@ -993,13 +1355,32 @@
     }
   };
 
-  function moderate(id, ok) {
+  function memberFromMe(me) {
+    return Object.assign({}, me, { company: me.company || '—', education: me.education || '—', profession: me.profession || cat(me.category) });
+  }
+  function moderate(id, ok, reason) {
     const p = S.pending.find((x) => x.id === id); if (!p) return;
     S.pending = S.pending.filter((x) => x.id !== id);
+    const mine = !!(S.me && p.memberId && p.memberId === S.me.id);
     if (ok) {
-      const m = S.members.find((x) => x.name === p.name || x.id === p.memberId); if (m) m.verified = true;
+      if (mine) {
+        // The applicant on this device: open the app for them and list them in the directory.
+        S.me.status = 'approved'; S.me.verified = true; S.me.rejectReason = '';
+        const idx = S.members.findIndex((m) => m.id === S.me.id);
+        if (idx >= 0) S.members[idx] = memberFromMe(S.me); else S.members.unshift(memberFromMe(S.me));
+      } else {
+        const m = S.members.find((x) => x.name === p.name);
+        if (m) m.verified = true;
+        else if (p.type === 'Member' && p.info) S.members.unshift(Object.assign({ id: uid('m'), name: p.name, country: 'India', category: 'Other', company: '—', skills: [], verified: true }, p.info));
+      }
       const v = S.vendors.find((x) => x.name === p.name); if (v) v.verified = true;
-      if (S.me && (p.memberId === S.me.id)) S.me.verified = true;
+      if (p.matId) {
+        const mp = S.matrimony.find((x) => x.id === p.matId); if (mp) mp.verified = true;
+        if (S.myMat && S.myMat.id === p.matId) S.myMat.verified = true;
+      }
+    } else {
+      if (mine) { S.me.status = 'rejected'; S.me.verified = false; S.me.rejectReason = reason || ''; }
+      if (p.matId) { S.matrimony = S.matrimony.filter((x) => x.id !== p.matId); if (S.myMat && S.myMat.id === p.matId) S.myMat = null; }
     }
     save(); route(true);
     toast(ok ? L(`${esc(p.name)} approved`, `${esc(p.name)} મંજૂર`) : L(`${esc(p.name)} rejected`, `${esc(p.name)} નામંજૂર`));
@@ -1010,24 +1391,70 @@
   const F = {
     search(fd) { const q = (fd.get('q') || '').trim(); if (q) location.hash = '#/search?q=' + encodeURIComponent(q); },
     register(fd) {
-      const isNew = !S.me;
-      const id = S.me ? S.me.id : uid('me_');
+      const prev = S.me;
+      const approved = meStatus() === 'approved';
+      const id = prev ? prev.id : uid('me_');
       const me = {
         id, name: fd.get('name').trim(), phone: fd.get('phone').trim(), city: fd.get('city').trim(), country: (fd.get('country') || 'India').trim(),
+        fatherName: fd.get('fatherName').trim(), native: fd.get('native').trim(), reference: fd.get('reference').trim(),
         profession: fd.get('profession').trim(), category: fd.get('category'), company: fd.get('company').trim(), education: fd.get('education').trim(),
         blood: fd.get('blood'), family: Number(fd.get('family')) || 1, skills: fd.get('skills').split(',').map((s) => s.trim()).filter(Boolean),
-        donor: !!fd.get('donor'), verified: S.me ? S.me.verified : false,
-        memberNo: S.me ? S.me.memberNo : 'RC-2026-' + String(1000 + S.members.length + Math.floor(Math.random() * 9000)).slice(-5),
-        since: S.me ? S.me.since : new Date().getFullYear()
+        donor: !!fd.get('donor'),
+        status: approved ? 'approved' : 'pending', verified: approved, rejectReason: '',
+        submittedAt: prev && meStatus() === 'pending' ? prev.submittedAt : Date.now(),
+        memberNo: prev ? prev.memberNo : 'RC-2026-' + String(1000 + S.members.length + Math.floor(Math.random() * 9000)).slice(-5),
+        since: prev ? prev.since : new Date().getFullYear()
       };
       S.me = me;
-      const idx = S.members.findIndex((m) => m.id === id);
-      const asMember = Object.assign({}, me, { company: me.company || '—', education: me.education || '—', profession: me.profession || cat(me.category) });
-      if (idx >= 0) S.members[idx] = asMember; else S.members.unshift(asMember);
-      if (isNew) S.pending.unshift({ id: uid('q'), memberId: id, name: me.name, type: 'Member', detail: me.city + ' · ' + (me.profession || cat(me.category)), ts: Date.now() });
+      if (approved) {
+        const idx = S.members.findIndex((m) => m.id === id);
+        if (idx >= 0) S.members[idx] = memberFromMe(me); else S.members.unshift(memberFromMe(me));
+      } else {
+        // (Re)submit the join request for the admin to review.
+        S.pending = S.pending.filter((p) => p.memberId !== id);
+        S.pending.unshift({
+          id: uid('q'), memberId: id, name: me.name, type: 'Member', detail: me.city + ' · ' + (me.profession || cat(me.category)), ts: Date.now(),
+          info: { phone: me.phone, fatherName: me.fatherName, native: me.native, city: me.city + ', ' + me.country, profession: me.profession, education: me.education, family: me.family, blood: me.blood, reference: me.reference }
+        });
+      }
       save();
-      toast(isNew ? L('Welcome to Rana Connect! Your card is ready.', 'રાણા કનેક્ટમાં આપનું સ્વાગત છે! તમારું કાર્ડ તૈયાર છે.') : L('Profile updated', 'પ્રોફાઇલ અપડેટ થઈ'));
-      location.hash = '#/card';
+      toast(approved ? L('Profile updated', 'પ્રોફાઇલ અપડેટ થઈ') : L('Join request sent — the Samaj admin will review it', 'જોડાણ વિનંતી મોકલી — સમાજ એડમિન તેની ચકાસણી કરશે'));
+      location.hash = approved ? '#/card' : '#/';
+    },
+    login(fd) {
+      if (String(fd.get('user')).trim().toLowerCase() === ADMIN.user && fd.get('pass') === ADMIN.pass) {
+        setAdmin(true); toast(L('Welcome, Samaj admin', 'સમાજ એડમિન, આપનું સ્વાગત છે')); location.hash = '#/admin';
+      } else toast(L('Incorrect username or password', 'યુઝરનેમ કે પાસવર્ડ ખોટો છે'));
+    },
+    reject(fd, form) { closeModal(); moderate(form.dataset.id, false, fd.get('reason')); },
+    'mat-profile'(fd) {
+      const gender = fd.get('gender'), age = Number(fd.get('age'));
+      if (age < MIN_AGE[gender]) {
+        toast(L(`Minimum age for ${gender === 'F' ? 'women' : 'men'} is ${MIN_AGE[gender]}`, `${gender === 'F' ? 'યુવતી' : 'યુવક'} માટે ઓછામાં ઓછી ઉંમર ${MIN_AGE[gender]} છે`));
+        return;
+      }
+      const full = fd.get('name').trim(), parts = full.split(/\s+/);
+      const isNew = !S.myMat;
+      const p = {
+        id: isNew ? uid('mm') : S.myMat.id, fullName: full, name: parts[0] + (parts[1] ? ' ' + parts[1][0].toUpperCase() + '.' : ''),
+        gender, age, height: fd.get('height').trim() || '—', education: fd.get('education').trim(), profession: fd.get('profession').trim(),
+        city: fd.get('city').trim(), country: S.me ? S.me.country : 'India', about: fd.get('about').trim(), forWhom: fd.get('forWhom'),
+        managedBy: fd.get('forWhom') === 'Self' ? 'Self' : 'Parent', verified: isNew ? false : S.myMat.verified
+      };
+      S.myMat = p;
+      const idx = S.matrimony.findIndex((x) => x.id === p.id);
+      if (idx >= 0) S.matrimony[idx] = p; else S.matrimony.unshift(p);
+      if (isNew) S.pending.unshift({ id: uid('q'), matId: p.id, name: p.name, type: 'Matrimony', detail: p.city + ' · ' + p.profession, ts: Date.now() });
+      save(); closeModal(); ui.mat.seek = gender === 'F' ? 'Bride' : 'Groom'; route(true);
+      toast(isNew ? L('Profile sent for Samaj verification', 'પ્રોફાઇલ સમાજ ચકાસણી માટે મોકલી') : L('Profile updated', 'પ્રોફાઇલ અપડેટ થઈ'));
+    },
+    news(fd) {
+      S.news.unshift({ id: uid('n'), category: fd.get('category'), title: fd.get('title').trim(), body: fd.get('body').trim(), date: new Date().toISOString().slice(0, 10), by: isAdmin() ? 'Samaj Admin' : (S.me ? S.me.name : 'Member'), pinned: false });
+      save(); closeModal(); ui.news.cat = 'All'; route(true); toast(L('Announcement published', 'જાહેરાત પ્રકાશિત થઈ'));
+    },
+    idea(fd) {
+      S.startups.unshift({ id: uid('st'), name: fd.get('name').trim(), founder: S.me ? S.me.name : 'Member', city: S.me ? S.me.city : '—', sector: fd.get('sector').trim(), stage: fd.get('stage'), pitch: fd.get('pitch').trim(), needs: fd.getAll('needs'), interested: 0 });
+      save(); closeModal(); ui.startup.stage = 'All'; route(true); toast(L('Your idea is live in Startup Connect', 'તમારો વિચાર સ્ટાર્ટઅપ કનેક્ટમાં મુકાયો'));
     },
     post(fd, form) {
       S.posts.unshift({ id: uid('p'), author: S.me ? S.me.name : 'Guest member', role: S.me ? (S.me.profession || cat(S.me.category)) : 'Community member', category: fd.get('category'), title: fd.get('title').trim(), body: fd.get('body').trim(), ts: Date.now(), helpful: 0, saved: false });
@@ -1070,7 +1497,8 @@
   const ROUTES = {
     '': 'home', modules: 'modules', directory: 'directory', member: 'member', global: 'global', register: 'register', card: 'card',
     feed: 'feed', bazaar: 'bazaar', industry: 'industry', careers: 'careers', education: 'education', mentors: 'mentors',
-    talent: 'talent', events: 'events', help: 'help', assistant: 'assistant', admin: 'admin', search: 'search'
+    talent: 'talent', events: 'events', help: 'help', assistant: 'assistant', admin: 'admin', search: 'search',
+    matrimony: 'matrimony', news: 'news', startup: 'startup', health: 'health', login: 'login'
   };
   const NAV = [
     ['', 'home', 'Home', 'હોમ'], ['directory', 'users', 'People', 'સભ્યો'], ['feed', 'feed', 'Feed', 'ફીડ'], ['bazaar', 'store', 'Bazaar', 'બજાર'],
@@ -1082,13 +1510,23 @@
   let currentRoute = null;
 
   let renderChrome = function (r) {
-    $('#topnav').innerHTML = NAV.map((n) => `<a href="#/${n[0]}" class="${r === n[0] ? 'active' : ''}">${L(n[2], n[3])}</a>`).join('');
-    $('#bottomnav').innerHTML = BOTTOM.map((n) => `<a href="#/${n[0] === 'card' && !S.me ? 'register' : n[0]}" class="${r === n[0] || (n[0] === 'card' && r === 'register') ? 'active' : ''}">${icon(n[1], 22)}<span>${L(n[2], n[3])}</span></a>`).join('');
+    const acc = access();
+    const top = acc === 'admin' ? NAV : acc === 'member' ? NAV.filter((n) => n[0] !== 'admin') : [];
+    const bottom = acc === 'admin' ? BOTTOM.slice(0, 4).concat([['admin', 'shield', 'Admin', 'એડમિન']])
+      : acc === 'member' ? BOTTOM
+        : [['', 'home', acc === 'guest' ? 'Home' : 'Status', acc === 'guest' ? 'હોમ' : 'સ્થિતિ'], ['register', 'idcard', acc === 'guest' ? 'Join' : 'My request', acc === 'guest' ? 'જોડાઓ' : 'મારી વિનંતી'], ['login', 'shield', 'Admin', 'એડમિન']];
+    $('#topnav').innerHTML = top.map((n) => `<a href="#/${n[0]}" class="${r === n[0] ? 'active' : ''}">${L(n[2], n[3])}</a>`).join('');
+    const bn = $('#bottomnav');
+    bn.style.gridTemplateColumns = `repeat(${bottom.length}, 1fr)`;
+    bn.innerHTML = bottom.map((n) => `<a href="#/${n[0] === 'card' && !S.me ? 'register' : n[0]}" class="${r === n[0] ? 'active' : ''}">${icon(n[1], 22)}<span>${L(n[2], n[3])}</span></a>`).join('');
     $('#brand-tag').textContent = L('Grow Together', 'સાથે મળી આગળ વધીએ');
     $('#lang-btn').textContent = prefs.lang === 'gu' ? 'EN' : 'ગુ';
     $('#lang-btn').title = prefs.lang === 'gu' ? 'Switch to English' : 'ગુજરાતીમાં જુઓ';
-    $('#cta-register').textContent = S.me ? L('My Card', 'મારું કાર્ડ') : L('Join', 'જોડાઓ');
-    $('#cta-register').setAttribute('href', S.me ? '#/card' : '#/register');
+    const cta = acc === 'member' ? ['#/card', L('My Card', 'મારું કાર્ડ')]
+      : acc === 'admin' ? ['#/admin', L('Admin', 'એડમિન')]
+        : acc === 'guest' ? ['#/register', L('Join', 'જોડાઓ')] : ['#/', L('My request', 'મારી વિનંતી')];
+    $('#cta-register').setAttribute('href', cta[0]);
+    $('#cta-register').textContent = cta[1];
     $('#demo-banner').innerHTML = `${icon('sparkle', 14)} ${L('Demo preview with fictional sample data — proposed model, not a live service.', 'નમૂનાના ડેટા સાથેનું ડેમો — એપ્લિકેશનનું પ્રસ્તાવિત મોડેલ, કાર્યરત સેવા નથી.')}`;
     $('#footer').innerHTML = `<div class="footer-inner">
       <div><strong>Rana Connect</strong><p>${L('Connect People. Create Opportunities. Grow Together.', 'લોકોને જોડીએ. તકો સર્જીએ. સાથે મળી આગળ વધીએ.')}</p></div>
@@ -1101,6 +1539,13 @@
     const [pathPart, qs] = raw.split('?');
     const parts = pathPart.split('/').filter(Boolean);
     const r = parts[0] || '';
+    // Members-only guard: everything except the welcome/status page, join form and admin login needs approval.
+    if (r === 'admin' && !isAdmin()) { location.replace('#/login'); return; }
+    if (r === 'login' && isAdmin()) { location.replace('#/admin'); return; }
+    if (!hasAccess() && !OPEN_ROUTES.includes(r)) {
+      if (ROUTES[r]) toast(L('Members only — your request must be approved first', 'ફક્ત સભ્યો માટે — પહેલા તમારી વિનંતી મંજૂર થવી જોઈએ'));
+      location.replace('#/'); return;
+    }
     const view = V[ROUTES[r]] || V.home;
     const changed = currentRoute !== r;
     currentRoute = ROUTES[r] ? r : '';

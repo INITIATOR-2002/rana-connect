@@ -117,10 +117,53 @@ window.RC_SEED = function () {
   ];
 
   const pending = [
-    { id: 'q1', name: 'Jignesh Rana', type: 'Member', detail: 'Bharuch · Civil Contractor', ts: now - 3 * H },
+    { id: 'q1', name: 'Jignesh Rana', type: 'Member', detail: 'Bharuch · Civil Contractor', ts: now - 3 * H,
+      info: { phone: '98250 xxxxx', fatherName: 'Ramanbhai Rana', native: 'Rajpardi', city: 'Bharuch, India', profession: 'Civil Contractor', education: 'Diploma Civil', family: 6, blood: 'A-', reference: 'Ravi Rana, Bharuch' } },
     { id: 'q2', name: 'Shakti Pumps & Valves', type: 'Business', detail: 'Vadodara · Mechanical vendor', ts: now - 6 * H },
-    { id: 'q3', name: 'Bhumi Rana', type: 'Member', detail: 'Surat · Student', ts: now - 1 * D },
+    { id: 'q3', name: 'Bhumi Rana', type: 'Member', detail: 'Surat · Student', ts: now - 1 * D,
+      info: { phone: '99090 xxxxx', fatherName: 'Sureshbhai Rana', native: 'Mandvi', city: 'Surat, India', profession: 'Student (B.Com)', education: 'Pursuing B.Com', family: 4, blood: 'O+', reference: 'Rakesh Rana, Surat' } },
     { id: 'q4', name: 'Annual PPE supply contract', type: 'Requirement', detail: 'Posted by Vipul Rana', ts: now - 1 * D }
+  ];
+
+  /* Rana Matrimony — voluntary, privacy-first. Only first name + initial shown; no photos until interest is accepted. */
+  const matrimony = [
+    { id: 'mm1', name: 'Riya R.', gender: 'F', age: 24, height: "5'3\"", education: 'B.Pharm', profession: 'Pharmacist', city: 'Vadodara', country: 'India', about: 'Family-oriented, enjoys music and travelling.', managedBy: 'Parent', verified: true },
+    { id: 'mm2', name: 'Kunal R.', gender: 'M', age: 27, height: "5'9\"", education: 'B.E. Computer', profession: 'Software Engineer', city: 'Ahmedabad', country: 'India', about: 'Works in a product company. Likes cricket and reading.', managedBy: 'Self', verified: true },
+    { id: 'mm3', name: 'Pooja R.', gender: 'F', age: 27, height: "5'4\"", education: 'M.Com, CA Inter', profession: 'Accountant', city: 'Surat', country: 'India', about: 'Simple, values family traditions and career equally.', managedBy: 'Parent', verified: true },
+    { id: 'mm4', name: 'Harsh R.', gender: 'M', age: 29, height: "5'10\"", education: 'MBBS, MS', profession: 'Doctor', city: 'Rajkot', country: 'India', about: 'Orthopaedic surgeon. Calm and caring.', managedBy: 'Parent', verified: true },
+    { id: 'mm5', name: 'Nidhi R.', gender: 'F', age: 29, height: "5'5\"", education: 'M.S. Data Science', profession: 'Data Analyst', city: 'Toronto', country: 'Canada', about: 'Settled in Canada, close to family in Gujarat.', managedBy: 'Self', verified: true },
+    { id: 'mm6', name: 'Yash R.', gender: 'M', age: 26, height: "5'8\"", education: 'Diploma Mechanical', profession: 'Family business (textiles)', city: 'Surat', country: 'India', about: 'Runs the family textile business.', managedBy: 'Parent', verified: true },
+    { id: 'mm7', name: 'Krupa R.', gender: 'F', age: 23, height: "5'2\"", education: 'B.Ed.', profession: 'Teacher', city: 'Navsari', country: 'India', about: 'Loves teaching children and classical dance.', managedBy: 'Parent', verified: true },
+    { id: 'mm8', name: 'Mihir R.', gender: 'M', age: 31, height: "5'11\"", education: 'MBA', profession: 'Bank Manager', city: 'Bharuch', country: 'India', about: 'Fond of trekking. Believes in mutual respect.', managedBy: 'Self', verified: true }
+  ];
+
+  const news = [
+    { id: 'n1', category: 'Notice', title: 'Rana Connect demo unveiled at the Annual Student Felicitation', titleGu: 'વાર્ષિક વિદ્યાર્થી ઇનામ વિતરણમાં રાણા કનેક્ટ ડેમો રજૂ', body: 'Members are invited to try the demo and share suggestions with the committee.', date: '2026-11-29', by: 'Samaj Committee', pinned: true },
+    { id: 'n2', category: 'Committee', title: 'Executive committee meeting on 7 December', titleGu: '7 ડિસેમ્બરે કારોબારી સમિતિની બેઠક', body: 'Agenda: digital platform proposal, scholarship fund and annual calendar. Samaj Hall, Bharuch, 5:00 PM.', date: '2026-11-27', by: 'Secretary', pinned: false },
+    { id: 'n3', category: 'Notice', title: 'Scholarship applications open till 31 January 2027', titleGu: 'શિષ્યવૃત્તિ અરજી 31 જાન્યુઆરી 2027 સુધી', body: 'Students can apply from Education Connect. Keep mark sheets and income certificate ready.', date: '2026-11-25', by: 'Education Committee', pinned: false },
+    { id: 'n4', category: 'Congratulations', title: 'Congratulations to all students felicitated this year', titleGu: 'આ વર્ષે સન્માનિત તમામ વિદ્યાર્થીઓને અભિનંદન', body: 'The Samaj is proud of every student. See their achievements in Rana Talent.', date: '2026-11-24', by: 'Samaj Committee', pinned: false },
+    { id: 'n5', category: 'Community', title: 'Volunteers needed for the blood donation camp', titleGu: 'રક્તદાન શિબિર માટે સ્વયંસેવકોની જરૂર', body: 'Register your name with the Yuva Mandal for the camp on 27 December in Vadodara.', date: '2026-11-22', by: 'Yuva Mandal', pinned: false }
+  ];
+
+  const startups = [
+    { id: 'st1', name: 'KhetiMitra', founder: 'Hardik Rana', city: 'Gandhinagar', sector: 'AgriTech', stage: 'Early revenue', pitch: 'Soil testing and crop advice for small farmers, in Gujarati, on WhatsApp.', needs: ['Investor', 'Pilot customers'], interested: 14 },
+    { id: 'st2', name: 'GharSe Tiffin', founder: 'Nirali Rana', city: 'Ahmedabad', sector: 'Food', stage: 'Prototype', pitch: 'A network of home chefs delivering healthy home-cooked tiffins to students and professionals.', needs: ['Co-founder (tech)', 'Mentor'], interested: 9 },
+    { id: 'st3', name: 'SkillSetu', founder: 'Dhruv Rana', city: 'Surat', sector: 'EdTech', stage: 'Idea', pitch: 'Coding lessons in Gujarati for school students in villages and small towns.', needs: ['Mentor', 'Co-founder'], interested: 11 },
+    { id: 'st4', name: 'SafeShift', founder: 'Vipul Rana', city: 'Ankleshwar', sector: 'Industrial safety', stage: 'Prototype', pitch: 'A mobile app for permit-to-work and daily safety checklists in chemical plants.', needs: ['Pilot customers', 'Investor'], interested: 7 }
+  ];
+
+  const doctors = [
+    { id: 'd1', name: 'Dr. Nisha Rana', specialty: 'General Physician', city: 'Vadodara', clinic: 'HealthFirst Clinic', timing: 'Mon–Sat, 10 AM–1 PM', offer: '10% off for members' },
+    { id: 'd2', name: 'Dr. Mehul Rana', specialty: 'Paediatrician', city: 'Bharuch', clinic: 'Balaji Children’s Clinic', timing: 'Mon–Sat, 5–8 PM', offer: 'Free first consultation for students' },
+    { id: 'd3', name: 'Dr. Kavita Rana', specialty: 'Gynaecologist', city: 'Surat', clinic: 'Matruchhaya Hospital', timing: 'Mon–Fri, 11 AM–2 PM', offer: '' },
+    { id: 'd4', name: 'Dr. Ankit Rana', specialty: 'Orthopaedic Surgeon', city: 'Ahmedabad', clinic: 'Movewell Ortho Centre', timing: 'Tue–Sun, 6–9 PM', offer: '' },
+    { id: 'd5', name: 'Dr. Sejal Rana', specialty: 'Dentist', city: 'Ankleshwar', clinic: 'Smile Dental Studio', timing: 'Mon–Sat, 9 AM–1 PM', offer: 'Free check-up at Samaj camps' },
+    { id: 'd6', name: 'Dr. Paresh Rana', specialty: 'Ayurveda', city: 'Navsari', clinic: 'Arogya Ayurveda', timing: 'Mon–Sat, 4–7 PM', offer: '' }
+  ];
+
+  const healthCamps = [
+    { id: 'hc1', title: 'Diabetes & BP screening camp', titleGu: 'ડાયાબિટીસ અને બીપી તપાસ શિબિર', date: '2026-12-20', place: 'Samaj Hall, Ankleshwar', registered: 46, rsvp: false },
+    { id: 'hc2', title: 'Free eye check-up camp', titleGu: 'નિઃશુલ્ક આંખ તપાસ શિબિર', date: '2027-01-10', place: 'Community Centre, Navsari', registered: 31, rsvp: false }
   ];
 
   return {
@@ -128,6 +171,8 @@ window.RC_SEED = function () {
     me: null,
     members, bazaar, vendors, requirements, jobs, scholarships, mentors, posts,
     achievements, events, helpRequests, pending,
-    bookings: [], applications: [], enquiries: 0, congratulated: {}
+    matrimony, news, startups, doctors, healthCamps,
+    bookings: [], applications: [], enquiries: 0, congratulated: {},
+    matInterest: {}, matShort: {}, myMat: null, ideaInterest: {}
   };
 };

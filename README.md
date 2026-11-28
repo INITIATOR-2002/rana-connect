@@ -29,11 +29,20 @@ After the first visit, the app works offline.
 - Open **Admin → Reset demo data** so the sample posts show fresh timestamps.
 - After changing any file, bump `VERSION` in `sw.js` so installed phones get the update.
 
+## Access: members only
+- A visitor sees only the welcome page and can **request to join**. The form asks for name, mobile, father's or guardian's name, native place (vatan) and an optional Samaj reference.
+- Until approved, the applicant sees only the **"request under review"** status page. Every other page redirects there.
+- The **single Samaj admin** logs in at `#/login`, opens **Admin → Join requests**, reviews each request against a checklist, and approves it or rejects it with a reason.
+- Once approved, the member gets the full app, the digital card and a directory listing. The Admin link is only visible while the admin is logged in.
+
+> **Demo only:** without a server, the access check and admin password live in the browser, so anyone technical can bypass them. They're also visible in the public source code. Real protection needs a backend: OTP login, an admin role and server-side approval.
+
 ## What's included
 | Module | Route |
 |---|---|
-| Home, global search, roadmap | `#/` |
-| Member registration + digital membership card (scannable QR, print to PDF) | `#/register`, `#/card` |
+| Welcome page (guests) / request status (applicants) / home (members) | `#/` |
+| Request to join, digital membership card (scannable QR, print to PDF) | `#/register`, `#/card` |
+| Admin login and dashboard: join requests, verifications, KPIs, revenue model | `#/login`, `#/admin` |
 | People directory + profiles, Global Connect | `#/directory`, `#/member/:id`, `#/global` |
 | Community feed (Ask Rana Connect) | `#/feed` |
 | Rana Bazaar marketplace | `#/bazaar` |
@@ -44,10 +53,13 @@ After the first visit, the app works offline.
 | Rana Talent (achievements) | `#/talent` |
 | Samaj events + RSVP | `#/events` |
 | Helping Hands + blood donor finder | `#/help` |
+| **Rana Matrimony**: voluntary, verified, first name and initial only, no public photos, legal minimum ages enforced | `#/matrimony` |
+| **Health Connect**: community doctors, health camps, emergency 112/108 | `#/health` |
+| **Startup Connect**: ideas, stages, co-founder/mentor/investor needs | `#/startup` |
+| **Rana News**: notices, committee updates, announcements | `#/news` |
 | AI assistant (rule-based demo, English and Gujarati) | `#/assistant` |
-| Admin: KPIs, verification queue, revenue model | `#/admin` |
 
-The header buttons switch between English and Gujarati (ગુ / EN) and between light and dark themes.
+Every module page has a **Home** button. The header buttons switch between English and Gujarati (ગુ / EN) and between light and dark themes.
 
 ## Files
 ```
